@@ -143,6 +143,12 @@ chunks one after another (an empty file is one empty chunk). The chunk number an
 detect reordered, missing or appended chunks. The file key travels only inside the encrypted message body that
 announces the file.
 
+**Stored as sent.** Izmir keeps every message, title and file in the sealed form above and hands that same
+blob to every device. A sync that returns many messages therefore needs no encryption work, and a new device
+only needs the KEKs ([key delivery](#5-key-delivery)). Only a [key rotation](#7-key-rotation) seals stored items
+again. This is the reason for encrypted storage; it does not protect against someone who holds the whole
+machine ([Security](security.md#1-why-end-to-end-encryption)).
+
 `sender` is `user` or `agent`; with it in the AAD, a reply sent back as the user's own message does not decrypt.
 Shared test vectors for app implementations: `tests/vectors.json` (built by `tests/vectors.py`). Its `refused` section lists inputs every implementation must refuse (changed, cut or mixed-up blobs, envelopes, files and pairing texts), and `file_sizes` lists files at the sizes where the chunk count changes.
 
