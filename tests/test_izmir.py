@@ -1744,6 +1744,34 @@ def test_https_works_when_ssl_is_replaced_by_truststore(env, monkeypatch):
     asyncio.run(flow())
 
 
+def test_https_is_tls_1_3_only(env, monkeypatch):
+    """Izmir's HTTPS answers TLS 1.3 and refuses a client that offers at most TLS 1.2."""
+    import ssl
+    registry, _manager, _tmp = env
+    adapter = _adapter(registry, monkeypatch, [])
+
+    async def handshake(highest) -> str:
+        """The TLS version of one connection to Izmir by a client whose highest version is ``highest``."""
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        context.check_hostname, context.verify_mode = False, ssl.CERT_NONE
+        context.maximum_version = highest
+        _reader, writer = await asyncio.open_connection("127.0.0.1", adapter.port, ssl=context)
+        version = writer.get_extra_info("ssl_object").version()
+        writer.close()
+        return version
+
+    async def flow():
+        assert await adapter.connect()
+        try:
+            assert await handshake(ssl.TLSVersion.TLSv1_3) == "TLSv1.3"
+            with pytest.raises(OSError):  # a TLS alert (ssl.SSLError) or a closed connection, by OpenSSL version
+                await handshake(ssl.TLSVersion.TLSv1_2)
+        finally:
+            await adapter.disconnect()
+
+    asyncio.run(flow())
+
+
 def _cert_file(path: Path, name: str = "izmir") -> Path:
     """A self-signed certificate with its key, as Izmir keeps it (tls.pem), for test servers."""
     from datetime import datetime, timedelta, timezone

@@ -605,11 +605,13 @@ class Keyring:
 
     def tls_context(self) -> ssl.SSLContext:
         """Server TLS context with Izmir's own certificate (apps pin it; no certificate authority)."""
-        context = plain_ssl_context_class()(ssl.PROTOCOL_TLS_SERVER)
-        # Python 3.10+ servers default to TLS 1.2 or newer. Not set here: ssl.py's setters look up the module's
-        # (possibly replaced) SSLContext and recurse; reading is safe.
-        if context.minimum_version < ssl.TLSVersion.TLSv1_2:
-            raise RuntimeError("izmir: this Python allows TLS below 1.2; Izmir needs 1.2 or newer.")
+        plain = plain_ssl_context_class()
+        context = plain(ssl.PROTOCOL_TLS_SERVER)
+        # TLS 1.3 only. Set through the C base class: ssl.py's own setter looks up the module's (possibly
+        # replaced) SSLContext and recurses.
+        super(plain, plain).minimum_version.__set__(context, ssl.TLSVersion.TLSv1_3)
+        if context.minimum_version != ssl.TLSVersion.TLSv1_3:
+            raise RuntimeError("izmir: this Python cannot limit HTTPS to TLS 1.3; Izmir needs TLS 1.3.")
         context.load_cert_chain(self._tls_file())
         return context
 

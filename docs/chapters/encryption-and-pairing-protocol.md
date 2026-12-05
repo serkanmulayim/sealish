@@ -13,10 +13,11 @@
 
 ## 1. Overview
 
-- Every request travels over HTTPS. Izmir's certificate is self-signed; apps trust exactly the one whose SHA-256
+- Every request travels over HTTPS; Izmir accepts TLS 1.3 only. Izmir's certificate is self-signed; apps trust exactly the one whose SHA-256
   is in the pairing QR (pinning), with no certificate authority or host name check. On the
   [HTTPS proxy route](setup.md#2-setup), flagged in the QR, HTTPS ends at the proxy and apps
-  check its certificate against public certificate authorities and the host name instead.
+  check its certificate against public certificate authorities and the host name instead (the proxy's settings
+  decide the TLS version towards the app).
 - Inside HTTPS, message bodies, conversation titles and files are encrypted a second time, end to end, between
   the app and Izmir ([section 3](#3-encryption)).
 - Every request after pairing is signed by a key held in the phone's hardware, and every response by Izmir
