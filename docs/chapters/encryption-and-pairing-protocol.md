@@ -304,18 +304,22 @@ Refusals of `POST /v1/pair` that concern the mode (the code is not used up):
 
 ### Passphrase
 
-`hermes izmir setup` or `hermes izmir passphrase` can set a pairing passphrase. Izmir keeps only a random 16-byte
-salt and `p = PBKDF2-HMAC-SHA256(passphrase, salt, 600000 rounds, 32 bytes)`, over the UTF-8 of the passphrase's
-NFKC form without surrounding spaces. The QR carries the salt (flag bit 1); the app asks for the passphrase,
-derives `p` and mixes it into both pairing keys, in [either mode](#the-two-modes). Changing or removing the
-passphrase affects only later pairings.
+The passphrase is optional and is used only at pairing. It protects two things:
 
-With a passphrase, the two unsigned requests also need a token: `X-Izmir-Token: base64url(HKDF(p, "api-token"))`.
-Without it, `health`, `pq-keys` and `pair` answer 403 `passphrase_required` before anything is counted, so strangers can't
-use up pairing attempts or codes. A paired app signs `health` instead (no token; the answer is signed too). A
-pairing request with the right token but a box not sealed with `p` gets `bad_passphrase` and counts like a wrong
-code. The token does not reveal the passphrase, and guessing the passphrase from it also needs the salt, which is
-only in the QR.
+| # | What it protects | How |
+|---|---|---|
+| 1 | The pairing boxes: a QR alone cannot pair | The passphrase key `p` is mixed into the keys that seal the pairing request and the pairing answer, in [either mode](#the-two-modes). A request sealed without `p` cannot be opened: `bad_passphrase`, counted like a wrong code |
+| 2 | The unsigned requests `health`, `pq-keys` and `pair` | They need `X-Izmir-Token: base64url(HKDF(p, "api-token"))`. Without it Izmir answers 403 `passphrase_required` before anything is counted, so strangers can't use up pairing attempts or codes |
+
+It encrypts nothing that is stored and nothing after pairing: KEKs, DEKs, messages and files do not depend on it.
+A paired app does not keep it; it signs `health` instead (no token; the answer is signed too). Changing or
+removing the passphrase therefore affects only later pairings.
+
+**Set it** with `hermes izmir setup` or `hermes izmir passphrase`. Izmir keeps only a random 16-byte salt and
+`p = PBKDF2-HMAC-SHA256(passphrase, salt, 600000 rounds, 32 bytes)`, over the UTF-8 of the passphrase's NFKC form
+without surrounding spaces. The QR carries the salt (flag bit 1); the app asks for the passphrase and derives `p`.
+Neither the passphrase nor `p` is sent. The token does not reveal the passphrase, and guessing the passphrase from
+it also needs the salt, which is only in the QR.
 
 ## 5. Key delivery
 
