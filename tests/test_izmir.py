@@ -1035,9 +1035,10 @@ def test_files_from_the_app(env, monkeypatch, capsys):
                 assert len(received) == 2
 
                 # Refusals: too big, unknown file, file of another conversation, reused file id.
-                big = await http.post("/v1/p/default/files", params={"conversation_id": conv, "id": uuid.uuid4().hex},
-                                      content=b"x" * 200_001)
-                assert big.status_code == 413
+                # Too big is refused before the body is read, so before the signature is checked: not signed.
+                with pytest.raises(app.c.CryptoError, match="HTTP 413"):
+                    await http.post("/v1/p/default/files", params={"conversation_id": conv, "id": uuid.uuid4().hex},
+                                    content=b"x" * 200_001)
                 assert (await app.send_file("default", conv, "nope-nope", key, "x", "x", 1)).status_code == 400
                 assert (await app.send_file("default", uuid.uuid4().hex, file_id, key, "x", "x", 1)).status_code == 400
                 again = await http.post("/v1/p/default/files", params={"conversation_id": conv, "id": file_id},
@@ -1206,7 +1207,8 @@ def test_requests_are_signed_both_ways(env, monkeypatch, capsys):
                 h = headers("POST", path, b'{"value":"yes"}')
                 changed = await raw.post(path, content=b'{"value":"no"}', headers=h)
                 assert changed.status_code == 401 and changed.json()["error"]["code"] == "bad_signature"
-                assert answer_ok(changed, h)  # even refusals carry Izmir's signature
+                # Not signed: this caller did not show the device's key, so Izmir signs nothing for its nonce.
+                assert "X-Izmir-Signature" not in changed.headers
                 h = headers("GET", "/v1/p/default/commands")
                 moved = await raw.get("/v1/profiles", headers=h)
                 assert moved.json()["error"]["code"] == "bad_signature"
@@ -1226,17 +1228,34 @@ def test_requests_are_signed_both_ways(env, monkeypatch, capsys):
                 # Unsigned, or signed for an unknown device.
                 assert (await raw.get("/v1/profiles", headers={"X-Izmir-Protocol": "1"})).status_code == 401
                 h = headers("GET", "/v1/profiles", device="unknown-device")
-                assert (await raw.get("/v1/profiles", headers=h)).json()["error"]["code"] == "unauthorized"
+                unknown = await raw.get("/v1/profiles", headers=h)
+                assert unknown.json()["error"]["code"] == "unauthorized" and "X-Izmir-Signature" not in unknown.headers
+                # A stranger gets no signature for a nonce of its choice: not with a device id alone, not with a
+                # protocol Izmir refuses, not with a signature made by another key.
+                nonce = c.b64e(os.urandom(16))
+                for extra in ({"X-Izmir-Device": app.device_id}, {"X-Izmir-Protocol": "0"},
+                              {"X-Izmir-Protocol": "0", "X-Izmir-Device": app.device_id, "X-Izmir-Time": "1",
+                               "X-Izmir-Signature": "AAAA"}):
+                    for path in ("/v1/profiles", "/v1/health"):
+                        r = await raw.get(path, headers={"X-Izmir-Protocol": "1", "X-Izmir-Nonce": nonce, **extra})
+                        signed_health = path == "/v1/health" and "X-Izmir-Device" in extra
+                        assert r.status_code in ((401, 426) if path != "/v1/health" or signed_health else (200,))
+                        assert "X-Izmir-Signature" not in r.headers and "X-Izmir-Signature-PQ" not in r.headers
+                # A paired phone with a refused protocol number: the refusal is signed, its signature was valid.
+                h = {**headers("GET", "/v1/profiles"), "X-Izmir-Protocol": "0"}
+                old = await raw.get("/v1/profiles", headers=h)
+                assert old.status_code == 426 and old.json()["error"]["code"] == "app_outdated" and answer_ok(old, h)
                 # Uploads and downloads go through the same signatures (the body included).
                 conv = uuid.uuid4().hex
                 assert (await app.send("default", conv, "hi")).status_code == 200
                 r, file_id, key = await app.upload("default", conv, b"signed bytes")
                 assert r.status_code == 200
                 assert await app.download("default", file_id, key) == b"signed bytes"
-                # A revoked device gets a signed refusal.
+                # A revoked device gets a signed refusal that names it.
                 _cli(manager, izmir_cmd="revoke", device_id=app.device_id[:6])
                 gone = await http.get("/v1/profiles")
                 assert gone.status_code == 401 and gone.json()["error"]["code"] == "unauthorized"
+                assert gone.json()["error"]["device"] == app.device_id
         finally:
             await adapter.disconnect()
 
@@ -2106,7 +2125,8 @@ def test_post_quantum_pairing_chat_and_mixed_devices(env, monkeypatch, capsys):
                 assert (await h1.get("/v1/health")).json()["post_quantum"] is True
                 assert (await h3.get("/v1/health")).json()["post_quantum"] is True  # the app can say: pair again
                 new.send_pq_signature = False
-                assert (await h1.get("/v1/profiles")).json()["error"]["code"] == "pq_signature_required"
+                with pytest.raises(_crypto(adapter).CryptoError, match="unsigned"):  # refused, and not signed
+                    await h1.get("/v1/profiles")
                 new.send_pq_signature = True
         finally:
             await adapter.disconnect()
@@ -2206,6 +2226,10 @@ def test_post_quantum_is_never_downgraded(env, monkeypatch, capsys):
                     return (c.ecdsa_ok(app.server_key, answer, r.headers.get("X-Izmir-Signature", ""))
                             and c.mldsa_ok(app.server_dsa, answer, r.headers.get("X-Izmir-Signature-PQ", "")))
 
+                def unsigned(r) -> bool:
+                    """True when the answer carries neither of Izmir's signatures."""
+                    return "X-Izmir-Signature" not in r.headers and "X-Izmir-Signature-PQ" not in r.headers
+
                 h = headers(True)
                 good = await raw.get("/v1/profiles", headers=h)
                 assert good.status_code == 200 and both_ok(good, h)
@@ -2214,16 +2238,16 @@ def test_post_quantum_is_never_downgraded(env, monkeypatch, capsys):
                     h = headers(False, text_fn)
                     r = await raw.get("/v1/profiles", headers=h)
                     assert r.status_code == 401 and r.json()["error"]["code"] == "pq_signature_required"
-                    assert both_ok(r, h)  # the refusal itself is signed both ways
+                    assert unsigned(r)  # no valid request signature: Izmir signs nothing for this nonce
                 # One of the two signatures wrong, or both over the P-256 string: refused.
                 other_dsa = c.mldsa_private(os.urandom(32))
                 for h in (headers(True, dsa_key=other_dsa), headers(True, ecdsa=False), headers(True, c.request_string)):
                     r = await raw.get("/v1/profiles", headers=h)
-                    assert r.status_code == 401 and r.json()["error"]["code"] == "bad_signature" and both_ok(r, h)
-                # An unknown device that sends the post-quantum header gets a refusal signed both ways.
+                    assert r.status_code == 401 and r.json()["error"]["code"] == "bad_signature" and unsigned(r)
+                # An unknown device that sends the post-quantum header gets a refusal without any signature.
                 h = headers(True, device="unknown-device")
                 r = await raw.get("/v1/profiles", headers=h)
-                assert r.json()["error"]["code"] == "unauthorized" and both_ok(r, h)
+                assert r.json()["error"]["code"] == "unauthorized" and unsigned(r)
                 # A P-256 device is answered as before: one signature over the izmir/v1 string.
                 assert "X-Izmir-Signature-PQ" not in (await http2.get("/v1/profiles")).headers
 

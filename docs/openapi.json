@@ -1955,6 +1955,10 @@
               },
               "message": {
                 "type": "string"
+              },
+              "device": {
+                "type": "string",
+                "description": "only with unauthorized for a revoked device: its id"
               }
             },
             "required": [

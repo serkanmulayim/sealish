@@ -91,7 +91,9 @@ def _ref(name: str) -> dict[str, str]:
 
 
 SCHEMAS: dict[str, Any] = {
-    "Error": _obj({"error": _obj({"code": _STR, "message": _STR}),
+    "Error": _obj({"error": _obj({"code": _STR, "message": _STR, "device": {
+                       "type": "string", "description": "only with unauthorized for a revoked device: its id"}},
+                       ["code", "message"]),
                    "server_time": {"type": "integer", "description": "only with bad_time"}}, ["error"]),
     "Health": _obj({"server": {"const": "izmir"}, "version": _STR,
                     "protocol": _obj({"min": {"type": "integer"}, "max": {"type": "integer"},

@@ -349,17 +349,38 @@ base64url) and adds four headers:
 | `X-Izmir-Nonce` | 16 random bytes, base64url, never reused |
 | `X-Izmir-Signature` | signature of `izmir/v1\|req\|<METHOD>\|<path?query as sent>\|<time>\|<nonce>\|<body hash>` |
 
-Every response carries `X-Izmir-Signature`: Izmir's pairing key signs
+The response to a request with a valid signature carries `X-Izmir-Signature`: Izmir's pairing key signs
 `izmir/v1|resp|<request nonce>|<HTTP status>|<body hash>`. The body hash is the base64url SHA-256 of the body
-(of the empty body for none). The app checks it with `k` from the QR and accepts nothing else, so a response is
-bound to its request and cannot be forged, changed or replayed. Messages from Hermes reach the app inside these
-signed responses.
+(of the empty body for none). The app checks it with `k` from the QR and treats a response without it as a
+network error, so a response cannot be forged or changed, and it belongs to one nonce. Messages from Hermes reach
+the app inside these signed responses.
 
 The request and response strings above are those of [P-256 mode](#the-two-modes).
 
-Every response to a signed request is signed, refusals included (also 426 for an unsupported protocol). Izmir refuses (401): `unauthorized` (unknown or revoked device), `bad_signature`, `replayed` (a
-nonce seen before) and `bad_time` (clock more than 5 minutes off; the response adds `server_time`, and the app
-corrects its clock and retries once). `health` and `pair` are not signed.
+`health` (without the device headers), `pq-keys` and `pair` are not signed.
+
+### Refusals
+
+Izmir signs a refusal only when the request's own signature was valid. Otherwise anyone could ask for a signed
+refusal with a nonce of their choice and hand it to a phone as the response to the phone's request.
+
+| Refusal | When | Signed |
+|---|---|---|
+| 401 `unauthorized` | the device is revoked; `error.device` is its id | yes |
+| 401 `replayed` | the nonce was seen before | yes |
+| 401 `bad_time` | clock more than 5 minutes off; the response adds `server_time` | yes |
+| 426 `app_outdated`, `server_outdated`, `bad_protocol` | protocol not served, request signature valid | yes |
+| 401 `unauthorized` | signature headers missing, or unknown device | no |
+| 401 `bad_signature`, `pq_signature_required` | the signature does not match, or one is missing | no |
+| 413 `too_big` | refused before the body is read, so before the signature check | no |
+| 426 | protocol not served, request signature not valid | no |
+
+What the app does:
+
+- **Revoked** only for a signed `unauthorized` whose `error.device` is its own device id. It then deletes its
+  cached chats and files of that Hermes and stops asking until it is paired again.
+- `bad_time`: it corrects its clock with `server_time` and retries once.
+- Every other refusal, and every unsigned response: shown as a problem and retried later. Nothing is deleted.
 
 ```mermaid
 sequenceDiagram
@@ -386,11 +407,10 @@ A device paired in [post-quantum mode](#the-two-modes) signs twice, and so does 
 | `X-Izmir-Signature-PQ` | absent | ML-DSA-87 (no context string), base64url, over the same string |
 
 - Izmir checks both request signatures. A missing `X-Izmir-Signature-PQ` gets 401 `pq_signature_required`, a
-  wrong one `bad_signature`.
+  wrong one `bad_signature` (both [not signed](#refusals)).
 - The app checks both response signatures, the ML-DSA one with the key it verified against the QR fingerprint,
   and accepts no response with only one.
-- Izmir chooses by the device's stored mode, never by what a request carries. When it does not know the device
-  (`unauthorized`), it signs the refusal in the mode the request used.
+- Izmir chooses by the device's stored mode, never by what a request carries.
 
 ```mermaid
 sequenceDiagram

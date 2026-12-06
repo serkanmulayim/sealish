@@ -28,7 +28,8 @@
 ## 2. Endpoints
 
 "Signed" requests carry the signature headers and get a signed response
-([signed requests](encryption-and-pairing-protocol.md#6-signed-requests-and-responses)). When Izmir has a pairing
+([signed requests](encryption-and-pairing-protocol.md#6-signed-requests-and-responses); a request without a valid
+signature gets an [unsigned refusal](encryption-and-pairing-protocol.md#refusals)). When Izmir has a pairing
 passphrase, the unsigned ones also need `X-Izmir-Token` ([passphrase](encryption-and-pairing-protocol.md#passphrase));
 a paired app signs `health` instead. The table shows [P-256 mode](encryption-and-pairing-protocol.md#the-two-modes);
 what post-quantum mode adds is listed under it.
@@ -170,7 +171,8 @@ HTTPS proxy that limits request time ([proxy route](setup.md#2-setup); Cloudflar
 
 ## 6. Errors and limits
 
-Errors: HTTP status plus `{"error": {"code", "message"}}`. Codes: `unauthorized` / `bad_signature` / `bad_time` /
+Errors: HTTP status plus `{"error": {"code", "message"}}`; `unauthorized` for a revoked device adds
+`error.device`, its id ([refusals](encryption-and-pairing-protocol.md#refusals)). Codes: `unauthorized` / `bad_signature` / `bad_time` /
 `replayed` / `pq_signature_required` (401), `pq_expected` / `pq_unavailable` (403, pairing in the wrong
 [mode](encryption-and-pairing-protocol.md#steps-in-post-quantum-mode)), `pq_required` (403, pairing with P-256 only while the setup setting [refuses ECC-only phones](setup.md#ecc-only-phones); apps show its `message`), `bad_code` / `bad_passphrase` / `passphrase_required` / `not_allowed` (403), `unknown_profile` / `not_found` (404), `card_closed` /
 `exists` / `last_profile` (409), `deleted` (410), `too_big` (413), `app_outdated` / `server_outdated` / `bad_protocol` (426),

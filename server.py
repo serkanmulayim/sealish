@@ -403,8 +403,9 @@ class Hub:
 
     @web.middleware
     async def _auth(self, request: web.Request, handler):
-        """Check the app's protocol, then the request signature (health and pair: the passphrase token instead, when
-        a passphrase is set; health may also come signed by a paired device); sign the response."""
+        """Check the request signature and the app's protocol (health and pair: the passphrase token instead, when
+        a passphrase is set; health may also come signed by a paired device). The response is signed only when the
+        request's own signature was valid."""
         problem = _protocol_problem(request.headers.get(PROTOCOL_HEADER, "")) if request.path != "/v1/health" else None
         signed_health = request.path == "/v1/health" and DEVICE_HEADER in request.headers  # a paired app's check
         if request.path in UNSIGNED_PATHS and not signed_health:
@@ -415,21 +416,20 @@ class Hub:
                 return _headers(_error(403, "passphrase_required", "This Izmir asks for its pairing passphrase."))
             return _headers(await _run(handler, request))
         nonce = request.headers.get(NONCE_HEADER, "")
-        device = None
-        if problem:
-            response = _error(426, *problem)
-        else:
-            device, refusal = await self._check(request, nonce)
-            if refusal is None:
-                self.devices.mark_seen(device["id"])
-                request[DEVICE_KEY] = device
-            response = refusal or await _run(handler, request)
-        # Every response to a signed path is signed with Izmir's pairing key (its public half is in the QR).
+        device, refusal, proven = await self._check(request, nonce, problem)
+        if refusal is None:
+            self.devices.mark_seen(device["id"])
+            request[DEVICE_KEY] = device
+        response = refusal or await _run(handler, request)
+        if not proven:
+            # Not signed: the caller did not show a paired device's key. A signature here would let anyone get
+            # "refused" signed for a nonce of their choice and hand it to a phone as the answer to its request.
+            return _headers(response)
+        # Signed with Izmir's pairing key (its public half is in the QR); a post-quantum device gets both
+        # signatures over the izmir/v2 string.
         body = response.body if isinstance(response.body, bytes) else b""
         keyring = self.devices.keyring
-        # A post-quantum device gets both signatures over the izmir/v2 string. When the device is not known (a
-        # refusal before or without a lookup), the request's own post-quantum header says which form it checks.
-        if device["pq"] if device else PQ_SIGNATURE_HEADER in request.headers and crypto.pq_available():
+        if device["pq"]:
             text = crypto.pq_response_string(nonce, response.status, body)
             response.headers[PQ_SIGNATURE_HEADER] = crypto.mldsa_sign(keyring.pq_dsa, text)
         else:
@@ -437,26 +437,29 @@ class Hub:
         response.headers[SIGNATURE_HEADER] = crypto.ecdsa_sign(keyring.static, text)
         return _headers(response)
 
-    async def _check(self, request: web.Request, nonce: str) -> tuple[Optional[dict[str, Any]], Optional[web.Response]]:
-        """(device, None) when the call is signed by a paired device, fresh, new and not revoked; otherwise
-        (device or None, the refusal)."""
+    async def _check(self, request: web.Request, nonce: str, problem: Optional[tuple[str, str]] = None
+                     ) -> tuple[Optional[dict[str, Any]], Optional[web.Response], bool]:
+        """(device, None, True) when the call is signed by a paired device, speaks a served protocol, is fresh,
+        new and not revoked; otherwise (device or None, the refusal, proven). ``proven``: the request's
+        signature was valid, so the refusal is signed. ``problem``: the protocol refusal (code, message), if any."""
         h = request.headers
         device_id, timestamp, signature = h.get(DEVICE_HEADER, ""), h.get(TIME_HEADER, ""), h.get(SIGNATURE_HEADER, "")
+        outdated = _error(426, *problem) if problem else None  # said instead of a signature refusal: more useful
         if not (device_id and timestamp.isdigit() and 16 <= len(nonce) <= 64 and signature):
-            return None, _error(401, "unauthorized", "Calls must be signed by a paired device.")
+            return None, outdated or _error(401, "unauthorized", "Calls must be signed by a paired device."), False
         device = self.devices.device(device_id)
         if device is None:
-            return None, _error(401, "unauthorized", "Unknown device; pair it again.")
+            return None, outdated or _error(401, "unauthorized", "Unknown device; pair it again."), False
         limit = MAX_BLOB_BYTES if request.method == "POST" and request.path.endswith("/files") else MAX_BODY_BYTES
         too_big = _error(413, "too_big", f"Too big: files can be at most {MAX_FILE_BYTES // (1024 * 1024)} MB.")
         if request.content_length is not None and request.content_length > limit:
-            return device, too_big
+            return device, too_big, False
         # Read to the end: one read() returns only what has arrived so far (a large file comes in many chunks).
         chunks, total = [], 0
         async for chunk in request.content.iter_chunked(64 * 1024):
             total += len(chunk)
             if total > limit:
-                return device, too_big
+                return device, too_big, False
             chunks.append(chunk)
         body = request[BODY_KEY] = b"".join(chunks)
         if device["pq"]:
@@ -464,24 +467,30 @@ class Hub:
             text = crypto.pq_request_string(request.method, request.raw_path, timestamp, nonce, body)
             pq_signature = h.get(PQ_SIGNATURE_HEADER, "")
             if not pq_signature:
-                return device, _error(401, "pq_signature_required", "This device paired in post-quantum mode: "
-                                      "every call needs its ML-DSA signature too.")
+                return device, outdated or _error(401, "pq_signature_required", "This device paired in post-quantum "
+                                                  "mode: every call needs its ML-DSA signature too."), False
             if not (crypto.ecdsa_ok(device["sign_public"], text, signature)
                     and crypto.mldsa_ok(device["dsa_public"], text, pq_signature)):
-                return device, _error(401, "bad_signature", "The request signatures do not match.")
+                return device, outdated or _error(401, "bad_signature", "The request signatures do not match."), False
         elif not crypto.ecdsa_ok(device["sign_public"], crypto.request_string(
                 request.method, request.raw_path, timestamp, nonce, body), signature):
-            return device, _error(401, "bad_signature", "The request signature does not match.")
+            return device, outdated or _error(401, "bad_signature", "The request signature does not match."), False
+        # From here on the caller holds this device's key(s): every refusal below is signed.
+        if outdated:
+            return device, outdated, True
         if device["revoked"]:
-            return device, _error(401, "unauthorized", "This device was revoked; pair it again.")
+            # Names the device: the app takes "revoked" only for itself, not a refusal made for another device.
+            return device, web.json_response({"error": {
+                "code": "unauthorized", "message": "This device was revoked; pair it again.",
+                "device": device["id"]}}, status=401), True
         now = time.time()
         if abs(now - int(timestamp)) > crypto.REQUEST_WINDOW_S:
             return device, web.json_response({"error": {"code": "bad_time", "message": "The phone's clock differs "
                                               "from this Izmir's by more than 5 minutes."}, "server_time": int(now)},
-                                             status=401)
+                                             status=401), True
         if not self.devices.use_nonce(device["id"], nonce):
-            return device, _error(401, "replayed", "This request was already received.")
-        return device, None
+            return device, _error(401, "replayed", "This request was already received."), True
+        return device, None, True
 
     def _route(self, method: str):
         """Handler that forwards to the named method of the requested profile's API."""
