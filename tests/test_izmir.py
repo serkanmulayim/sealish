@@ -107,6 +107,42 @@ async def _paired(http, adapter, text: str, name: str = "device") -> App:
     return app
 
 
+def test_wrong_passphrase_tokens_are_limited(env, monkeypatch, capsys):
+    """With a passphrase set, at most 10 wrong tokens a minute are answered "wrong"; more get 429. The right token
+    and a request without a token are never limited."""
+    registry, manager, tmp_path = env
+    adapter = _adapter(registry, monkeypatch, [])
+    package = type(adapter).__module__.rsplit(".", 1)[0]
+    store, server, crypto = (sys.modules[f"{package}.{m}"] for m in ("store", "server", "crypto"))
+    store.save_passphrase("correct horse battery")
+    token = crypto.api_token(store.load_passphrase()[1])
+
+    async def flow():
+        """Guess tokens against health, pq-keys and pair."""
+        assert await adapter.connect()
+        try:
+            async with _client(adapter) as http:
+                statuses = [(await http.get("/v1/health", headers={"X-Izmir-Token": f"guess{i}"})).status_code
+                            for i in range(25)]
+                assert statuses == [403] * 10 + [429] * 15
+                limited = await http.get("/v1/pq-keys", headers={"X-Izmir-Token": "x", "X-Izmir-Protocol": "1"})
+                assert limited.status_code == 429 and limited.json()["error"]["code"] == "rate_limited"
+                pair = await http.post("/v1/pair", json={}, headers={"X-Izmir-Token": "x", "X-Izmir-Protocol": "1"})
+                assert pair.status_code == 429
+                # No token at all is not a guess: answered as before. The right token passes.
+                none = await http.get("/v1/health")
+                assert none.status_code == 403 and none.json()["error"]["code"] == "passphrase_required"
+                assert (await http.get("/v1/health", headers={"X-Izmir-Token": token})).status_code == 200
+                # After the minute the count starts again.
+                adapter._hub._wrong_tokens.clear()
+                assert (await http.get("/v1/health", headers={"X-Izmir-Token": "x"})).status_code == 403
+        finally:
+            await adapter.disconnect()
+
+    asyncio.run(flow())
+    assert server.TOKEN_LIMIT == (10, 60.0)
+
+
 def test_device_names_are_cleaned(env, monkeypatch, capsys):
     """A device name from a phone is stored and printed without control characters: an escape code in it does not
     reach the terminal, also for a name stored before names were cleaned."""
@@ -372,10 +408,11 @@ def test_pairing_passphrase(env, monkeypatch, capsys):
                 assert (await raw.get("/v1/health")).status_code == 403
                 assert (await raw.get("/v1/health", headers={"X-Izmir-Token": "x" * 43})).status_code == 403
                 assert (await raw.get("/v1/health", headers={"X-Izmir-Token": token})).status_code == 200
-                for _ in range(15):  # more than the pairing limit and the code's 5 tries: none of them counts
+                for i in range(15):  # more than the pairing limit and the code's 5 tries: none of them counts
                     r = await app.pair(text)  # no passphrase: no token
                     assert r.status_code == 403 and r.json()["error"]["code"] == "passphrase_required"
-                    assert (await app.pair(text, passphrase="wrong passphrase")).status_code == 403
+                    # A wrong passphrase gives a wrong token: 403, and 429 after ten of them in a minute.
+                    assert (await app.pair(text, passphrase="wrong passphrase")).status_code == (403 if i < 9 else 429)
                 assert (await raw.post("/v1/pair", json={"epk": "AAAA", "box": "AAAA"}, headers=P)).status_code == 403
                 # With the right passphrase (its token and its key) pairing works.
                 ok = await app.pair(text, passphrase=secret)
@@ -400,6 +437,7 @@ def test_pairing_passphrase(env, monkeypatch, capsys):
                 _cli(manager, izmir_cmd="passphrase", remove=False)
                 assert (await http.get("/v1/profiles")).status_code == 200
                 assert (await http.get("/v1/health")).status_code == 200
+                adapter._hub._wrong_tokens.clear()  # as after a minute without wrong tokens
                 assert (await raw.get("/v1/health", headers={"X-Izmir-Token": token})).status_code == 403  # old token
                 # Removed: health is open again, the QR has no flag and the QR alone pairs.
                 _cli(manager, izmir_cmd="passphrase", remove=True)

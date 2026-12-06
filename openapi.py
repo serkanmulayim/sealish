@@ -24,14 +24,14 @@ class Route(NamedTuple):
 
 ROUTES: tuple[Route, ...] = (
     Route("GET", "/v1/health", "health", False, "Izmir's version and the protocols it serves", None, "Health",
-          (403,)),
+          (403, 429)),
     Route("POST", "/v1/pair", "pair", False, "Pairing handshake (sealed boxes; see the encryption and pairing "
           "protocol). The request box carries the app's capability list; 403 codes: bad_code, bad_passphrase, "
           "pq_expected (a capable phone sent a P-256 request), pq_unavailable (this Izmir's Python lacks the "
           "algorithms), pq_required (this Izmir refuses ECC-only phones; the message is a sentence for the user)",
           "PairBoxes", "PairBoxes", (400, 403, 429)),
     Route("GET", "/v1/pq-keys", "pq_keys", False, "Izmir's post-quantum public keys (the app checks them against "
-          "the fingerprint in the QR); 404 when this Izmir's Python lacks the algorithms", None, "PqKeys", (403, 404)),
+          "the fingerprint in the QR); 404 when this Izmir's Python lacks the algorithms", None, "PqKeys", (403, 404, 429)),
     Route("GET", "/v1/profiles", "list_profiles", True, "Profiles this Hermes serves", None, "Profiles"),
     Route("PUT", "/v1/notifications", "notifications_on", True,
           "This phone turns its notifications through ntfy on (experimental): it gets what its ntfy app subscribes "

@@ -311,7 +311,16 @@ The passphrase is optional and is used only at pairing. It protects two things:
 | # | What it protects | How |
 |---|---|---|
 | 1 | The pairing boxes: a QR alone cannot pair | The passphrase key `p` is mixed into the keys that seal the pairing request and the pairing answer, in [either mode](#the-two-modes). A request sealed without `p` cannot be opened: `bad_passphrase`, counted like a wrong code |
-| 2 | The unsigned requests `health`, `pq-keys` and `pair` | They need `X-Izmir-Token: base64url(HKDF(p, "api-token"))`. Without it Izmir answers 403 `passphrase_required` before anything is counted, so strangers can't use up pairing attempts or codes |
+| 2 | The unsigned requests `health`, `pq-keys` and `pair` | They need `X-Izmir-Token: base64url(HKDF(p, "api-token"))`. Without it Izmir answers 403 `passphrase_required` before a pairing attempt is counted, so a caller without the token can't use up pairing attempts or codes |
+
+Limits of the token:
+
+- It is the same for every request until the passphrase changes, and it travels inside HTTPS only. Whoever can
+  read the connection ([an attacker who breaks elliptic-curve cryptography](security.md#26-an-attacker-who-can-break-elliptic-curve-cryptography),
+  or a TLS-terminating proxy) sees it once and passes this check from then on. Row 1 still holds for them: they
+  cannot open or make a pairing box without `p`.
+- Wrong tokens are limited: after 10 in a minute, from anywhere, further wrong ones get 429 `rate_limited`. The
+  right token and a request without a token are not limited.
 
 It encrypts nothing that is stored and nothing after pairing: KEKs, DEKs, messages and files do not depend on it.
 A paired app does not keep it; it signs `health` instead (no token; the answer is signed too). Changing or

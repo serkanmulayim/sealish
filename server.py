@@ -60,6 +60,9 @@ PAGE_DEFAULT, PAGE_MAX = 50, 200  # items per page for conversation and message 
 MAX_WAIT_S = 600  # longest sync long-poll (apps in the background wait minutes, answered at once on news)
 TYPING_TTL_S = 8.0  # a typing signal is shown this long unless renewed
 PAIR_LIMIT = (10, 60.0)  # at most 10 pairing attempts per 60 s, from anywhere
+# At most 10 wrong passphrase tokens per 60 s, from anywhere; more are answered 429 without being compared. Each
+# wrong token is one guess of the passphrase; the right token is never counted or limited.
+TOKEN_LIMIT = (10, 60.0)
 # Client-chosen message, conversation and file ids. Checked with fullmatch: "$" with match() would also accept
 # an id that ends in a line break.
 ID_RE = re.compile(r"[A-Za-z0-9_-]{8,64}")
@@ -325,6 +328,7 @@ class Hub:
         self.devices = devices  # deployment-wide devices and pairing codes
         self.profiles: dict[str, ProfileApi] = {}  # profile id → its API (profiles currently served)
         self._pair_attempts: deque[float] = deque()  # times of recent pairing attempts
+        self._wrong_tokens: deque[float] = deque()  # times of recent wrong passphrase tokens
         self._runner: Optional[web.AppRunner] = None  # running server
         self.host, self.requested_port = "", 0  # where it listens
         self.tls_problem: Optional[str] = None  # last HTTPS self-check: None = passed (or not run yet)
@@ -425,8 +429,11 @@ class Hub:
         if request.path in UNSIGNED_PATHS and not signed_health:
             if problem:
                 return _headers(_error(426, *problem))
-            if not _token_ok(request.headers.get(TOKEN_HEADER, "")):
-                # Before any counting: strangers can't use up pairing attempts or learn anything.
+            token = request.headers.get(TOKEN_HEADER, "")
+            if not _token_ok(token):
+                # Before any pairing attempt is counted: a caller without the token cannot use those up.
+                if token and self._too_many_wrong_tokens():
+                    return _headers(_error(429, "rate_limited", "Too many wrong passphrases; wait a minute."))
                 return _headers(_error(403, "passphrase_required", "This Izmir asks for its pairing passphrase."))
             return _headers(await _run(handler, request))
         nonce = request.headers.get(NONCE_HEADER, "")
@@ -450,6 +457,17 @@ class Hub:
             text = crypto.response_string(nonce, response.status, body)
         response.headers[SIGNATURE_HEADER] = crypto.ecdsa_sign(keyring.static, text)
         return _headers(response)
+
+    def _too_many_wrong_tokens(self) -> bool:
+        """Count one wrong passphrase token; True when more than ``TOKEN_LIMIT`` came within its time. A request
+        without a token is not a guess and is not counted."""
+        now = time.monotonic()
+        while self._wrong_tokens and now - self._wrong_tokens[0] > TOKEN_LIMIT[1]:
+            self._wrong_tokens.popleft()
+        if len(self._wrong_tokens) >= TOKEN_LIMIT[0]:
+            return True
+        self._wrong_tokens.append(now)
+        return False
 
     async def _check(self, request: web.Request, nonce: str, problem: Optional[tuple[str, str]] = None
                      ) -> tuple[Optional[dict[str, Any]], Optional[web.Response], bool]:

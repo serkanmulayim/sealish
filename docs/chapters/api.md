@@ -186,6 +186,7 @@ Errors: HTTP status plus `{"error": {"code", "message"}}`; `unauthorized` for a 
 | Message text | 100,000 characters |
 | Long-poll wait | 600 s |
 | Pairing attempts | 10 per minute per server; a code dies after 5 wrong guesses |
+| Wrong passphrase tokens | 10 per minute per server; more get 429 (the right token is never limited) |
 | Pairing code | 8 characters from 30 (≈ 39 bits), 5 minutes, single use |
 | Signed request time | within 5 minutes of Izmir's clock |
 
