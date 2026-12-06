@@ -962,8 +962,18 @@ def test_deleting_a_conversation(env, monkeypatch, capsys):
                                                          origin={"platform": "izmir", "chat_id": chat, "chat_type": "dm"}))
                 finally:
                     store.close()
+                gone_id = uuid.uuid4().hex  # a message of the chat that will be deleted
+                assert (await app.send("default", drop, "to be deleted", mid=gone_id)).status_code == 200
+
+                def on_disk() -> bytes:
+                    """The bytes of the profile database and its write-ahead log."""
+                    return b"".join(p.read_bytes() for p in adapter._data.glob("chats.db*"))
+
+                assert gone_id.encode() in on_disk()
                 r = await http.delete(f"/v1/p/default/conversations/{drop}")
                 assert r.status_code == 200 and r.json()["hermes_session"] == "deleted"
+                # The deleted rows are overwritten, not only marked as free: the message's id is nowhere in the files.
+                assert gone_id.encode() not in on_disk()
                 store = open_persistence(profile_scope())
                 try:
                     assert store.sessions.get("sess-drop") is None  # Hermes's history of the deleted chat is gone,

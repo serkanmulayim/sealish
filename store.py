@@ -305,6 +305,9 @@ class Store:
         self._db.row_factory = sqlite3.Row
         self._db.execute("PRAGMA journal_mode=WAL")
         self._db.execute("PRAGMA busy_timeout=5000")
+        # Deleted rows are overwritten with zeros in the database file (a deleted chat, a used nonce, the old
+        # envelope of a re-locked item): without it SQLite only marks the space as free.
+        self._db.execute("PRAGMA secure_delete=ON")
         retired = self._retire_old_devices() if deployment else 0
         self._db.executescript(_DEPLOYMENT_SCHEMA if deployment else _CHATS_SCHEMA)
         if deployment:
@@ -781,6 +784,12 @@ class Store:
             self._event("conversation_deleted", {"id": conversation_id})
         for path in paths:
             Path(path).unlink(missing_ok=True)
+        try:
+            # The write-ahead log still holds the deleted rows: move it into the database file and empty it.
+            # Best effort: it waits when another process reads at this moment, and the next one does it then.
+            self._db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        except sqlite3.OperationalError:
+            pass
         return True
 
     def set_hermes_delete_pending(self, conversation_id: str, pending: bool) -> None:
