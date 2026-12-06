@@ -183,6 +183,7 @@ Izmir protects content between your app and Hermes. It does not cover what happe
 | The language model (LLM) | It reads the plain content Hermes gives it and shapes the answers and tool calls. A malicious or compromised model, package or provider is not stopped by Izmir | Hermes: which model and provider, and command approvals (Izmir shows them as cards) |
 | Speech-to-text and text-to-speech models | They receive the plain audio or text of a voice message | Hermes: `stt` and `tts` settings (local or a cloud provider) |
 | What Hermes's tools may do (commands, files, network) | Izmir runs inside the Hermes gateway with the same rights and adds no isolation | Hermes: its terminal environment and approvals |
+| How the software reaches you | `hermes plugins install` and `update` take the newest commit of Izmir's repository over HTTPS; the repository has no tagged or signed release. The apps' stores and downloads rest on RSA or elliptic-curve signatures as well. An attacker who can break these could deliver changed code | You: where you install from |
 | Data at rest on the Hermes machine | Hermes keeps its own plain session history, media cache and logs there | The machine's own protection |
 
 [← Docs index](../index.md)
