@@ -3181,6 +3181,46 @@ def test_pairing_code_works_once_and_not_after_it_expires(env, monkeypatch, caps
     asyncio.run(flow())
 
 
+def test_a_device_revokes_its_own_entry(env, monkeypatch, capsys):
+    """After pairing again, an app revokes its old entry itself: that entry is refused from then on, a new KEK
+    starts and what is stored is locked again with it, and the new entry reads everything."""
+    registry, manager, _ = env
+    adapter = _adapter(registry, monkeypatch, [])
+    crypto = _crypto(adapter)
+
+    async def flow():
+        assert await adapter.connect()
+        try:
+            async with _client(adapter) as h1, _client(adapter) as h2:
+                old = App(h1, crypto)
+                assert (await old.pair(_pair_code(manager, capsys), "phone")).status_code == 200
+                conv = uuid.uuid4().hex
+                assert (await old.send("default", conv, "before pairing again")).status_code == 200
+                new = App(h2, crypto)
+                assert (await new.pair(_pair_code(manager, capsys), "phone")).status_code == 200
+                kek_before = new.current
+                r = await h1.delete("/v1/device")  # signed by the old entry; the client checks the signed answer
+                assert r.status_code == 200 and r.json() == {"revoked": True}, r.text
+                again = await h1.delete("/v1/device")
+                assert again.status_code == 401 and again.json()["error"]["device"] == old.device_id
+                assert (await h1.get("/v1/profiles")).status_code == 401
+                await asyncio.wait(set(adapter._hub._relocks) or {asyncio.sleep(0)})  # the re-lock in the background
+                await new.refresh_keys()
+                assert new.current != kek_before
+                events = (await new.sync("default"))["events"]
+                stored = [e["data"] for e in events if e["kind"] == "message" and e["data"]["type"] == "text"]
+                assert [m["body"]["text"] for m in stored] == ["before pairing again"]
+                assert (await new.send("default", conv, "after")).status_code == 200
+        finally:
+            await adapter.disconnect()
+
+    asyncio.run(flow())
+    capsys.readouterr()
+    _cli(manager, izmir_cmd="devices")
+    rows = [l for l in capsys.readouterr().out.splitlines() if l.split()[1:3] == ["phone", "P-256"]]  # the table
+    assert len(rows) == 2 and sum("revoked" in l for l in rows) == 1, rows
+
+
 @pytest.mark.parametrize("post_quantum", [False, True])
 def test_pairing_again_and_revoking_the_old_device(env, monkeypatch, capsys, post_quantum):
     """The same phone pairs again: it becomes a new device next to the old one, and both work until the old one is

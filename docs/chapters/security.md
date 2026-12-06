@@ -134,7 +134,7 @@ name, with the authority of a [paired device](#25-on-the-api), and forge Izmir's
 | See each phone's mode | `hermes izmir devices` (`post-quantum` or `P-256`), or the app's Settings |
 | Refuse ECC-only phones | The default. A setup that saved "yes": answer no to the setup question ([ECC-only phones](setup.md#ecc-only-phones)); the ones paired are revoked, new ones are refused |
 | Find the ones still paired | `hermes izmir pair`, `devices` and `status` print a warning that names them |
-| Move a phone that became capable | The app suggests **Pair again**; then revoke its old entry |
+| Move a phone that became capable | The app suggests **Pair again**, and revokes its old entry itself; `hermes izmir devices` shows whether that worked |
 
 What stays exposed to this attacker:
 

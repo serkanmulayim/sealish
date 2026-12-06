@@ -26,7 +26,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from . import crypto
 from .notifications.notifier import Notifier
 from .openapi import ROUTES
-from .store import Store, clean_name, ecc_only_allowed, load_passphrase
+from .store import Store, clean_name, ecc_only_allowed, load_passphrase, relock_quietly
 
 logger = logging.getLogger(__name__)
 
@@ -357,6 +357,7 @@ class Hub:
         self.profiles: dict[str, ProfileApi] = {}  # profile id → its API (profiles currently served)
         self._pair_attempts: deque[float] = deque()  # times of recent pairing attempts
         self._wrong_tokens: deque[float] = deque()  # times of recent wrong passphrase tokens
+        self._relocks: set[asyncio.Future] = set()  # re-locks running after a device revoked itself
         self._runner: Optional[web.AppRunner] = None  # running server
         self.host, self.requested_port = "", 0  # where it listens
         self.tls_problem: Optional[str] = None  # last HTTPS self-check: None = passed (or not run yet)
@@ -430,6 +431,8 @@ class Hub:
         if self._runner:
             await self._runner.cleanup()
             self._runner = None
+        if self._relocks:
+            await asyncio.wait(self._relocks)  # they use their own connections; let them finish before the home goes
         self.devices.close()
 
     def add(self, api: ProfileApi) -> None:
@@ -686,6 +689,18 @@ class Hub:
         """All KEKs for this device (after a rotation, or for a message with an unknown key id)."""
         device = request[DEVICE_KEY]
         return web.json_response(self._wrapped_keys(device["id"], device["agree_public"], device["kem_public"]))
+
+    async def revoke_self(self, request: web.Request) -> web.Response:
+        """This device revokes its own entry (its app paired again): the entry stops working at once and a new
+        KEK starts, as with `hermes izmir revoke`. A device can name no other device here."""
+        device_id = request[DEVICE_KEY]["id"]
+        await self.notifier.turn_off(device_id)
+        self.devices.revoke_devices([device_id])
+        # In the background: locking everything again can take long, and the app does not wait for it.
+        job = asyncio.get_running_loop().run_in_executor(None, relock_quietly)
+        self._relocks.add(job)
+        job.add_done_callback(self._relocks.discard)
+        return web.json_response({"revoked": True})
 
     async def list_profiles(self, request: web.Request) -> web.Response:
         """Profiles currently served (Izmir enabled and the gateway running them)."""

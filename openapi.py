@@ -43,6 +43,9 @@ ROUTES: tuple[Route, ...] = (
     Route("POST", "/v1/notifications/test", "notifications_test", True,
           "Post the normal fixed notification to this phone's own topic now; at most one per minute. Error codes: "
           "notifications_off (this phone has them off), rate_limited", None, "NotificationsTest", (409, 429)),
+    Route("DELETE", "/v1/device", "revoke_self", True,
+          "This device revokes its own entry (an app does this for its old entry after it paired again): the entry "
+          "stops working at once and a new KEK starts", None, "Revoked"),
     Route("GET", "/v1/keys", "keys", True, "Every KEK Izmir hands out (older ones are retired after a rotation), locked to this device's agreement key", None, "Keys"),
     Route("PATCH", "/v1/p/{profile}", "rename_profile", True, "Rename a profile for every device", "ProfileRename",
           "ProfileResponse", (400, 404)),
@@ -131,6 +134,7 @@ SCHEMAS: dict[str, Any] = {
     "Notifications": _obj({"ntfy": {"anyOf": [_ref("Ntfy"), {"type": "null"}]}}),
     "NotificationsTest": _obj({"sent": {"type": "boolean", "description": "the ntfy server took the notification"},
                                "problem": {**_STR, "description": "why not, when sent is false"}}, ["sent"]),
+    "Revoked": _obj({"revoked": {"type": "boolean", "description": "always true"}}, ["revoked"]),
     "Profiles": _obj({"profiles": {"type": "array", "items": _ref("Profile")},
                       "notifications": {"type": "boolean", "description": "this Hermes has notifications through "
                                         "ntfy turned on (for every profile it serves)"}}, ["profiles"]),

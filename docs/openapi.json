@@ -547,6 +547,83 @@
         ]
       }
     },
+    "/v1/device": {
+      "delete": {
+        "operationId": "revoke_self",
+        "summary": "This device revokes its own entry (an app does this for its old entry after it paired again): the entry stops working at once and a new KEK starts",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Protocol"
+          },
+          {
+            "$ref": "#/components/parameters/Device"
+          },
+          {
+            "$ref": "#/components/parameters/Time"
+          },
+          {
+            "$ref": "#/components/parameters/Nonce"
+          },
+          {
+            "$ref": "#/components/parameters/Signature"
+          },
+          {
+            "$ref": "#/components/parameters/SignaturePq"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Revoked"
+                }
+              }
+            },
+            "headers": {
+              "X-Izmir-Signature": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "ECDSA by Izmir's pairing key over izmir/v1|resp|request nonce|status|body hash (to a post-quantum device: over izmir/v2|resp|…, with a SHA-384 body hash)"
+              },
+              "X-Izmir-Signature-PQ": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "To a post-quantum device only: ML-DSA-87 by Izmir's ML-DSA key over the same izmir/v2|resp|… string"
+              }
+            }
+          },
+          "401": {
+            "description": "Error (see the API errors)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "Error (see the API errors)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "izmirSignature": []
+          }
+        ]
+      }
+    },
     "/v1/keys": {
       "get": {
         "operationId": "keys",
@@ -2251,6 +2328,18 @@
         },
         "required": [
           "sent"
+        ]
+      },
+      "Revoked": {
+        "type": "object",
+        "properties": {
+          "revoked": {
+            "type": "boolean",
+            "description": "always true"
+          }
+        },
+        "required": [
+          "revoked"
         ]
       },
       "Profiles": {

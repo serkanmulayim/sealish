@@ -510,5 +510,9 @@ master key, and is not sent to any device.
 - `hermes izmir devices` lists them; `hermes izmir revoke <id>` locks one out at once and starts a
   [key rotation](#7-key-rotation), which also re-locks the stored items. A `sync` of that device that is
   waiting at that moment ends within seconds with the [refusal](#refusals).
+- An app that pairs again becomes a new device next to its old entry. It then revokes the old entry itself with
+  `DELETE /v1/device`, signed with the old keys, before it deletes them. The effect is that of
+  `hermes izmir revoke`; the request can name no other device. When Izmir cannot be reached at that moment, the
+  old entry stays until it is revoked on the Hermes machine.
 
 [← Docs index](../index.md)

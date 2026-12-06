@@ -35,7 +35,7 @@ except ImportError:
     Hub = ProfileApi = None  # checked by check_requirements()
 from . import crypto
 from .notifications import notifier as notifications
-from .store import (CHATS_DB, DEFAULT_HOME_NAME, HOME_ENV, HOME_NAME_ENV, VOICE_ENV, Store, data_dir, devices_store, relock_all,
+from .store import (CHATS_DB, DEFAULT_HOME_NAME, HOME_ENV, HOME_NAME_ENV, VOICE_ENV, Store, data_dir, devices_store, relock_quietly,
                     load_shared_config, profile_id, stt_ready)
 
 logger = logging.getLogger(__name__)
@@ -258,7 +258,7 @@ class IzmirAdapter(BasePlatformAdapter):
         self._keys = devices_store()
         self._store = Store(self._data / CHATS_DB, keyring=self._keys.keyring)
         # Finish a re-lock that a rotation left unfinished (in the background; disconnect waits for it).
-        self._relock = self._loop.run_in_executor(None, _relock_quietly)
+        self._relock = self._loop.run_in_executor(None, relock_quietly)
         self._server = ProfileApi(self._profile, self._store, self._name, self._schedule_delivery, _command_list,
                                   self._answer_card_in_scope, self._delete_sessions_in_scope, voice=self._voice,
                                   on_rename=self._rename_in_scope, on_remove=self._remove_in_scope)
@@ -761,20 +761,6 @@ def _env_enablement() -> dict | None:
     if not check_requirements():
         return None
     return seed_extra_from_env((("IZMIR_ENABLED", "enabled", None),), home_env=HOME_ENV)  # home: cron, `hermes send`
-
-
-def _relock_quietly() -> None:
-    """Lock stored items again with the current KEK and retire unused KEKs (own connections; errors are logged)."""
-    keys = devices_store()
-    try:
-        done = relock_all(keys)
-        if done["relocked"] or done["retired"] or done["unreadable"]:
-            logger.info("izmir: %(relocked)d stored item(s) locked again with the current key, %(retired)d old "
-                        "key(s) removed, %(kept)d kept, %(unreadable)d item(s) unreadable", done)
-    except Exception:
-        logger.exception("izmir: could not lock stored items again with the current key (old keys are kept)")
-    finally:
-        keys.close()
 
 
 async def standalone_send(pconfig, chat_id: str, message: str, *, thread_id: Optional[str] = None,

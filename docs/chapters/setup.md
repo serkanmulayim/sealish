@@ -86,7 +86,7 @@ Post-quantum mode needs nothing turned on. Every pairing QR offers it
 
 - `hermes izmir devices` shows each phone's mode; `hermes izmir status` shows whether this Hermes can do it.
 - A phone paired with P-256 stays that way until it pairs again (in the app: Settings, the Hermes, Pair again);
-  then revoke its old entry.
+  the app then revokes its old entry itself (`hermes izmir devices` shows it as revoked).
 - A Hermes whose Python `cryptography` lacks ML-KEM and ML-DSA (it needs OpenSSL 3.5 or newer) cannot pair in
   post-quantum mode. No phone can pair there until Hermes is updated, or until
   [ECC-only phones](#ecc-only-phones) are allowed (P-256 for every phone). `status`, `pair` and the log say why.

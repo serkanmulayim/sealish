@@ -8,6 +8,7 @@ Message bodies, titles and files are stored encrypted, exactly as apps receive t
 
 import hashlib
 import json
+import logging
 import os
 import secrets
 import sqlite3
@@ -24,6 +25,8 @@ except ImportError:  # a system without them (Windows): KEKs are then never reti
     fcntl = None
 
 from . import crypto
+
+logger = logging.getLogger(__name__)
 
 PAIR_CODE_TTL_S = 300  # a pairing code (and its QR) is valid for 5 minutes
 PAIR_CODE_MAX_ATTEMPTS = 5  # wrong guesses allowed per code before it is burned
@@ -144,6 +147,21 @@ DEFAULT_HOME_NAME = "Hermes updates"  # title when IZMIR_HOME_CHANNEL_NAME is no
 VOICE_ENV = "IZMIR_VOICE"  # per profile .env: "true" lets apps offer voice messages
 DEPLOYMENT_DB = "deployment.db"  # devices, pairing codes and KEKs
 CHATS_DB = "chats.db"  # one profile's conversations
+
+
+def relock_quietly() -> None:
+    """Lock stored items again with the current KEK and retire unused KEKs (own connections; errors are logged).
+    For a background thread of the gateway: at start, and after a device revoked itself."""
+    keys = devices_store()
+    try:
+        done = relock_all(keys)
+        if done["relocked"] or done["retired"] or done["unreadable"]:
+            logger.info("izmir: %(relocked)d stored item(s) locked again with the current key, %(retired)d old "
+                        "key(s) removed, %(kept)d kept, %(unreadable)d item(s) unreadable", done)
+    except Exception:
+        logger.exception("izmir: could not lock stored items again with the current key (old keys are kept)")
+    finally:
+        keys.close()
 
 
 def devices_store() -> "Store":
