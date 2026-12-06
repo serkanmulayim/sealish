@@ -29,7 +29,7 @@
 ### The two modes
 
 A device pairs in one of two modes and keeps that mode until it pairs again. Izmir offers post-quantum mode in
-every QR, and each device gets the best mode it supports. One setup setting can refuse P-256 mode
+every QR, and each device gets the best mode it supports. P-256 mode is refused unless a setup setting allows it
 ([ECC-only phones](setup.md#ecc-only-phones)). Message, title and file
 encryption ([section 3](#3-encryption)) is the same in both; the modes differ only in how keys are agreed and
 how requests and responses are signed.
@@ -49,13 +49,15 @@ and then, under a heading that names post-quantum mode, only what that mode adds
 
 Rules that hold across the modes:
 
-- Protection is per device. A P-256 pairing is accepted unless the setup setting
-  [refuses ECC-only phones](setup.md#ecc-only-phones); `hermes izmir devices` and the app's Settings show each
-  device's mode.
+- A P-256 pairing is refused unless the setup setting
+  [allows ECC-only phones](setup.md#ecc-only-phones). A device paired in P-256 mode before keeps working until it
+  is revoked. `hermes izmir devices` and the app's Settings show each device's mode; `pair`, `devices` and
+  `status` name the P-256 devices in a warning.
 - A device paired in post-quantum mode is never accepted or served in P-256 mode.
 - A device paired in P-256 mode stays in it until it pairs again.
-- A Hermes whose Python cannot do ML-KEM or ML-DSA (its `cryptography` needs OpenSSL 3.5 or newer) works in
-  P-256 mode only: the QR has no fingerprint, `hermes izmir status` and the log say why.
+- A Hermes whose Python cannot do ML-KEM or ML-DSA (its `cryptography` needs OpenSSL 3.5 or newer) has P-256
+  mode only: the QR has no fingerprint, and no phone can pair unless the setup setting allows ECC-only phones.
+  `hermes izmir status`, `pair` and the log say why.
 
 ## 2. Keys
 
@@ -168,7 +170,7 @@ out from its system version and its libraries and sends it as `caps` inside the 
 | The app | Mode |
 |---|---|
 | lists both capabilities, and the QR carries the fingerprint | post-quantum |
-| lists none, or sends no list (an older app version) | P-256; refused with 403 `pq_required` when the setup setting [refuses ECC-only phones](setup.md#ecc-only-phones) |
+| lists none, or sends no list (an older app version) | Refused with 403 `pq_required`; P-256 when the setup setting [allows ECC-only phones](setup.md#ecc-only-phones) |
 | lists both, but sends a P-256 request to an Izmir that has the algorithms | refused: 403 `pq_expected` (its code lost the fingerprint on the way) |
 
 Nobody on the path can remove or change the list to push a capable phone down to P-256: it is inside the
@@ -299,7 +301,7 @@ Refusals of `POST /v1/pair` that concern the mode (the code is not used up):
 |---|---|
 | 403 `pq_expected` | A P-256 request whose box lists both capabilities, on an Izmir that has the algorithms |
 | 403 `pq_unavailable` | A post-quantum request to an Izmir whose Python lacks the algorithms |
-| 403 `pq_required` | A P-256 request while the setup setting [refuses ECC-only phones](setup.md#ecc-only-phones). The message is a sentence for the user |
+| 403 `pq_required` | A P-256 request while [ECC-only phones](setup.md#ecc-only-phones) are refused (the default). The message is a sentence for the user |
 | 400 `bad_pairing` | A post-quantum request that does not list both capabilities, or any request changed on the path |
 
 ### Passphrase

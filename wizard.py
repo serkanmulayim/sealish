@@ -6,8 +6,8 @@ def interactive_setup() -> None:
     from hermes_cli.gateway_setup_wizard import confirm_reconfigure, print_setup_header, save_env_values
     from hermes_cli.setup import prompt, prompt_yes_no
 
-    from .cli import (DEFAULT_HOST, DEFAULT_PORT, ECC_ONLY_HELP, ECC_ONLY_QUESTION, print_pair_code, profile_values,
-                      settle_ecc_only, settle_shared, with_port)
+    from .cli import (DEFAULT_HOST, DEFAULT_PORT, ECC_ONLY_HELP, ECC_ONLY_QUESTION, ecc_only_note, print_pair_code,
+                      profile_values, settle_ecc_only, settle_shared, with_port)
     from .store import devices_store, load_shared_config
 
     print_setup_header("Izmir")
@@ -38,6 +38,8 @@ def interactive_setup() -> None:
                             port or (shared or {}).get("port", DEFAULT_PORT))
     settle_shared(host, port, confirm=lambda _q: True, app_address=app_address)  # change confirmed above
     print("  " + ECC_ONLY_HELP.replace("\n", "\n  "))
+    if ecc_only_note():
+        print("  " + ecc_only_note())
     allowed = load_shared_config()["allow_ecc_only_phones"]
     settle_ecc_only(prompt_yes_no(f"  {ECC_ONLY_QUESTION}", allowed), lambda q: prompt_yes_no(q, False))
     name = prompt("  Name of this profile in the app (empty = profile name)", "").strip()

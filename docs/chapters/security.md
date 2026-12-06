@@ -115,7 +115,8 @@ attacker, also the chats of the phones paired with PQC.
 | To close it | How |
 |---|---|
 | See each phone's mode | `hermes izmir devices` (`post-quantum` or `P-256`), or the app's Settings |
-| Refuse ECC-only phones | Answer no to the setup question ([ECC-only phones](setup.md#ecc-only-phones)): the ones paired are revoked, new ones are refused |
+| Refuse ECC-only phones | The default. A setup that saved "yes": answer no to the setup question ([ECC-only phones](setup.md#ecc-only-phones)); the ones paired are revoked, new ones are refused |
+| Find the ones still paired | `hermes izmir pair`, `devices` and `status` print a warning that names them |
 | Move a phone that became capable | The app suggests **Pair again**; then revoke its old entry |
 
 What stays exposed to this attacker:
@@ -124,7 +125,7 @@ What stays exposed to this attacker:
 |---|---|
 | Content from the time an ECC-only phone was paired | Its KEKs travelled under P-256 alone. A rotation re-seals what is stored, but a recording made before stays readable |
 | Ids, sizes and timing | HTTPS uses a P-256 certificate. Content stays end-to-end encrypted |
-| A Hermes whose Python lacks the algorithms | Every phone pairs with P-256; `hermes izmir status` says why (update Hermes) |
+| A Hermes whose Python lacks the algorithms | No phone can pair, or with ECC-only phones allowed every phone pairs with P-256; `hermes izmir status` says why (update Hermes) |
 
 Content itself is AES-256-GCM in both modes; a quantum computer leaves AES-256 at about 128-bit strength
 (Grover's algorithm).

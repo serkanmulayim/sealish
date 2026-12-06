@@ -224,13 +224,14 @@ def relock_all(devices: "Store") -> dict[str, int]:
 def load_shared_config() -> Optional[dict[str, Any]]:
     """The deployment-wide settings {host, port, app_address, tls_proxy, allow_ecc_only_phones}, or None if not
     set up yet.
-    ``allow_ecc_only_phones``: phones that pair with P-256 only are allowed (the default)."""
+    ``allow_ecc_only_phones``: phones that pair with P-256 only are allowed (refused unless it was set: such a
+    phone has no post-quantum protection, and all paired phones share the same keys)."""
     path = deployment_dir() / "config.json"
     try:
         data = json.loads(path.read_text())
         return {"host": str(data["host"]), "port": int(data["port"]),
                 "app_address": str(data.get("app_address") or ""), "tls_proxy": bool(data.get("tls_proxy", False)),
-                "allow_ecc_only_phones": bool(data.get("allow_ecc_only_phones", True))}
+                "allow_ecc_only_phones": bool(data.get("allow_ecc_only_phones", False))}
     except (OSError, ValueError, KeyError, TypeError):
         return None
 
@@ -247,7 +248,7 @@ def save_shared_config(host: str, port: int, app_address: Optional[str] = None,
     if tls_proxy is None:
         tls_proxy = saved.get("tls_proxy", False)
     if allow_ecc_only_phones is None:
-        allow_ecc_only_phones = saved.get("allow_ecc_only_phones", True)
+        allow_ecc_only_phones = saved.get("allow_ecc_only_phones", False)
     path.write_text(json.dumps({"host": host, "port": port, "app_address": app_address, "tls_proxy": tls_proxy,
                                 "allow_ecc_only_phones": allow_ecc_only_phones}, indent=2) + "\n")
     path.chmod(0o600)
@@ -255,8 +256,8 @@ def save_shared_config(host: str, port: int, app_address: Optional[str] = None,
 
 def ecc_only_allowed() -> bool:
     """Whether phones that support only elliptic-curve cryptography (P-256, no post-quantum part) may pair; the
-    setup question, yes unless it was answered with no. Read each time, so a change applies without a restart."""
-    return (load_shared_config() or {}).get("allow_ecc_only_phones", True)
+    setup question, no unless it was answered with yes. Read each time, so a change applies without a restart."""
+    return (load_shared_config() or {}).get("allow_ecc_only_phones", False)
 
 
 def load_passphrase() -> Optional[tuple[bytes, bytes]]:

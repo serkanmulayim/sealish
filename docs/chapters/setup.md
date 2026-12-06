@@ -75,20 +75,21 @@ choose how to trust the server when they pair, so switching to or from route 3 m
 
 ### Post-quantum
 
-Post-quantum mode needs nothing turned on. Every pairing QR offers it, and each phone gets the best mode it
-supports ([the two modes](encryption-and-pairing-protocol.md#the-two-modes)):
+Post-quantum mode needs nothing turned on. Every pairing QR offers it
+([the two modes](encryption-and-pairing-protocol.md#the-two-modes)):
 
 | Phone | Pairs with |
 |---|---|
 | Android 17 or newer, iOS 26 or newer, current app | ML-KEM-1024 and ML-DSA-87 next to P-256 (post-quantum mode) |
-| An older system | P-256, from the same QR; the app says that the pairing is not post-quantum |
+| An older system | Refused. With [ECC-only phones](#ecc-only-phones) allowed: P-256, from the same QR; the app says that the pairing is not post-quantum |
 | An app build from before post-quantum pairing | cannot read the new QR: update the app |
 
 - `hermes izmir devices` shows each phone's mode; `hermes izmir status` shows whether this Hermes can do it.
 - A phone paired with P-256 stays that way until it pairs again (in the app: Settings, the Hermes, Pair again);
   then revoke its old entry.
-- A Hermes whose Python `cryptography` lacks ML-KEM and ML-DSA (it needs OpenSSL 3.5 or newer) works as before
-  post-quantum mode existed: P-256 for every phone. `status` and the log say why.
+- A Hermes whose Python `cryptography` lacks ML-KEM and ML-DSA (it needs OpenSSL 3.5 or newer) cannot pair in
+  post-quantum mode. No phone can pair there until Hermes is updated, or until
+  [ECC-only phones](#ecc-only-phones) are allowed (P-256 for every phone). `status`, `pair` and the log say why.
 - What this protects and what it does not: [security](security.md#26-an-attacker-who-can-break-elliptic-curve-cryptography).
 
 ### ECC-only phones
@@ -97,22 +98,28 @@ supports ([the two modes](encryption-and-pairing-protocol.md#the-two-modes)):
 cryptography (PQC): a system below Android 17 or iOS 26, or an older app version. It pairs in
 [P-256 mode](encryption-and-pairing-protocol.md#the-two-modes).
 
-`setup` asks: "Allow phones that only support elliptic-curve cryptography (ECC)?" The default is yes.
-Without the question: `hermes izmir setup --no-ecc-only-phones` or `--ecc-only-phones`.
+`setup` asks: "Allow phones that only support elliptic-curve cryptography (ECC)?" The default is no.
+Without the question: `hermes izmir setup --ecc-only-phones` or `--no-ecc-only-phones`.
 
 | Answer | Effect |
 |---|---|
-| yes (default) | Every phone can pair; an ECC-only phone pairs with P-256 |
-| no | A pairing without the post-quantum capabilities is refused (`pq_required`); the app shows why. Applies at once, without a restart |
+| no (default) | A pairing without the post-quantum capabilities is refused (`pq_required`); the app shows why. Applies at once, without a restart |
+| yes | Every phone can pair; an ECC-only phone pairs with P-256 |
 
 - Why "no": all paired phones share the same keys, so one ECC-only phone leaves every chat without post-quantum
   protection ([security](security.md#26-an-attacker-who-can-break-elliptic-curve-cryptography)).
+- A setup that already saved "yes" keeps it, also one that only pressed Enter at the question while "yes" was
+  the default. `hermes izmir status` shows the saved answer.
+- ECC-only phones that are paired keep working after "no" was saved by any other way than this question (for
+  example a settings file without an answer). `pair`, `devices` and `status` then print a warning that names
+  them and says how to revoke them.
 - "No" does not remove P-256 from pairing. A phone with PQC still pairs with P-256 **together with** ML-KEM-1024
   and ML-DSA-87; only phones that have P-256 alone are refused.
 - Switching to "no" while ECC-only phones are paired: `setup` lists them, says that they will stop working and
   asks. With yes it revokes them (a [key rotation](encryption-and-pairing-protocol.md#7-key-rotation) follows);
   without it nothing changes. `--yes` answers the question.
-- A Hermes whose Python lacks the algorithms cannot switch to "no": no phone could pair then. `setup` says so.
+- A Hermes whose Python lacks the algorithms cannot switch from "yes" to "no": no phone could pair then.
+  `setup` says so. A new setup there starts with "no": `pair` makes no code and says how to allow such phones.
 - `hermes izmir status` shows the answer in the line "ECC-only phones".
 
 ## 3. Pairing

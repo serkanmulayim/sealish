@@ -64,7 +64,9 @@ def env(monkeypatch, tmp_path):
     saved: dict = {}
     import hermes_cli.gateway_setup_wizard as wizard
     monkeypatch.setattr(wizard, "save_env_values", lambda **v: saved.update(v))
-    _cli(manager, izmir_cmd="setup", port=None, host=None, name="Test Hermes", yes=False, app_address=None)
+    # ECC-only phones are allowed here (refused by default): most tests pair the P-256 reference client.
+    _cli(manager, izmir_cmd="setup", port=None, host=None, name="Test Hermes", yes=False, app_address=None,
+         ecc_only_phones=True)
     assert saved == {"IZMIR_ENABLED": "true", "IZMIR_ALLOWED_USERS": "owner", "IZMIR_NAME": "Test Hermes"}
     for key, value in saved.items():  # what the profile's .env would hold after setup
         monkeypatch.setenv(key, value)
@@ -1982,7 +1984,7 @@ def test_post_quantum_qr_keys_and_status(env, monkeypatch, capsys):
     _cli(manager, izmir_cmd="pair")
     out = capsys.readouterr().out
     text = next(l.strip() for l in out.splitlines() if l.strip().startswith("izmir1."))
-    assert "pair in post-quantum mode, others with P-256" in out
+    assert "pair in post-quantum mode. Others pair with P-256 only, without post-quantum protection" in out
     on = crypto.parse_pairing(text)
     assert on["f"] == crypto.QR_POST_QUANTUM and len(on["q"]) == 48 and len(on["k"]) == 65 and len(on["t"]) == 32
     assert on["q"] == store.devices_store().keyring.pq_fingerprint
@@ -2134,9 +2136,15 @@ def test_post_quantum_pairing_chat_and_mixed_devices(env, monkeypatch, capsys):
     asyncio.run(flow())
     capsys.readouterr()
     _cli(manager, izmir_cmd="devices")
-    rows = {line.split()[1]: line for line in capsys.readouterr().out.splitlines() if line.strip()}
+    out = capsys.readouterr().out
+    listing, warning = out.split("Warning:")
+    rows = {line.split()[1]: line for line in listing.splitlines() if line.strip()}
     assert "post-quantum" in rows["android17"] and "post-quantum" in rows["ios26"]
     assert "P-256" in rows["android16"] and "P-256" in rows["old-app"]
+    # The phones with P-256 only are named again under the list, with what to do about them.
+    assert "2 paired phone(s) use elliptic-curve cryptography (P-256) only" in warning
+    assert "android16" in warning and "old-app" in warning and "android17" not in warning
+    assert "setup --no-ecc-only-phones" in warning
 
 
 def test_post_quantum_is_never_downgraded(env, monkeypatch, capsys):
@@ -2551,8 +2559,8 @@ def test_setting_that_refuses_ecc_only_phones(env, monkeypatch, capsys, caplog):
         cli.interactive_setup_all()
         return asked, capsys.readouterr().out
 
-    # a. The default: allowed; the question is asked with "y" as the kept answer, and Enter changes nothing.
-    assert store.ecc_only_allowed() and status().startswith("ECC-only phones:  allowed")
+    # a. Allowed (by the fixture): the question is asked with "y" as the kept answer, and Enter changes nothing.
+    assert store.ecc_only_allowed() and status().startswith("ECC-only phones:  allowed (not recommended)")
     asked, out = ask("")
     question = next(q for q in asked if "elliptic-curve" in q)
     assert question == "Allow phones that only support elliptic-curve cryptography (ECC)? (y/n) [y]: "
@@ -2694,9 +2702,13 @@ def test_setting_that_refuses_ecc_only_phones(env, monkeypatch, capsys, caplog):
     # no phone can pair and how to get out.
     monkeypatch.setattr(crypto, "pq_available", lambda: True)
     _cli(manager, **setup, yes=True, ecc_only_phones=False)
+    text = _pair_code(manager, capsys)  # made while the algorithms were there
     monkeypatch.setattr(crypto, "pq_available", lambda: False)
     line = status()
     assert "no phone can pair now" in line and "--ecc-only-phones" in line
+    _cli(manager, izmir_cmd="pair")  # no code is made: nobody could use it
+    out = capsys.readouterr().out
+    assert "No phone can pair now" in out and "setup --ecc-only-phones" in out and "izmir1." not in out
     third = _adapter(registry, monkeypatch, [])
 
     async def broken():
@@ -2704,21 +2716,69 @@ def test_setting_that_refuses_ecc_only_phones(env, monkeypatch, capsys, caplog):
             assert await third.connect()
         try:
             async with httpx.AsyncClient(base_url=f"https://127.0.0.1:{third.port}", timeout=10, verify=False) as http:
-                r = await App(http, crypto, caps=None).pair(_pair_code(manager, capsys), "older phone")
+                r = await App(http, crypto, caps=None).pair(text, "older phone")
                 assert r.status_code == 403 and r.json()["error"]["code"] == "pq_required"
         finally:
             await third.disconnect()
 
     asyncio.run(broken())
     assert any("No phone can pair" in r.getMessage() for r in caplog.records)
-    # A config file from before the setting has no entry: such phones are allowed.
+
+
+def test_ecc_only_phones_are_refused_by_default(env, monkeypatch, capsys):
+    """A setup that never answered the question refuses phones with P-256 only; a phone paired that way before
+    keeps working, and `pair`, `devices` and `status` name it with what to do."""
+    registry, manager, tmp_path = env
+    adapter = _adapter(registry, monkeypatch, [])
+    crypto = _crypto(adapter)
+    if not crypto.pq_available():
+        pytest.skip("this Python has no ML-KEM and ML-DSA")
+    store = sys.modules[crypto.__name__.replace(".crypto", ".store")]
     path = store.deployment_dir() / "config.json"
-    data = json.loads(path.read_text())
-    del data["allow_ecc_only_phones"]
-    path.write_text(json.dumps(data))
-    assert store.ecc_only_allowed() and store.load_shared_config()["allow_ecc_only_phones"] is True
-    store.save_shared_config(data["host"], data["port"], app_address="x:1")  # another setting keeps it
-    assert store.ecc_only_allowed()
+    old_text = _pair_code(manager, capsys)
+
+    async def flow():
+        """Pair a P-256 phone while that is allowed, then go back to a setup without an answer."""
+        assert await adapter.connect()
+        try:
+            async with _client(adapter) as h1, _client(adapter) as h2:
+                old = await _paired(h1, adapter, old_text, "android16")
+                # A config file without the entry (a setup from before the setting, or one that never answered).
+                data = json.loads(path.read_text())
+                del data["allow_ecc_only_phones"]
+                path.write_text(json.dumps(data))
+                assert not store.ecc_only_allowed() and store.load_shared_config()["allow_ecc_only_phones"] is False
+                store.save_shared_config(data["host"], data["port"], app_address="x:1")  # another setting keeps it
+                assert not store.ecc_only_allowed()
+                # A new P-256 pairing is refused, with the sentence for the user; the code is not used up.
+                capsys.readouterr()
+                _cli(manager, izmir_cmd="pair")
+                out = capsys.readouterr().out
+                text = next(l.strip() for l in out.splitlines() if l.strip().startswith("izmir1."))
+                assert "Only phones with post-quantum cryptography can pair" in out
+                assert "Warning: 1 paired phone(s) use elliptic-curve cryptography (P-256) only" in out
+                assert "android16" in out
+                r = await App(h2, crypto, caps=None).pair(text, "another old phone")
+                assert r.status_code == 403 and r.json()["error"]["code"] == "pq_required"
+                # The phone paired before goes on, and a phone with post-quantum cryptography pairs with that code.
+                assert (await h1.get("/v1/profiles")).status_code == 200 and old.device_id
+                new = App(h2, crypto, caps=list(crypto.PQ_CAPS))
+                assert (await new.pair(text, "android17")).status_code == 200 and new.pq
+        finally:
+            await adapter.disconnect()
+
+    asyncio.run(flow())
+    capsys.readouterr()
+    _cli(manager, izmir_cmd="status")
+    out = capsys.readouterr().out
+    assert "ECC-only phones:  refused: only phones with post-quantum cryptography pair" in out
+    assert "Warning: 1 paired phone(s)" in out and "android16" in out and "android17" not in out.split("Warning:")[1]
+    _cli(manager, izmir_cmd="devices")
+    assert "Warning: 1 paired phone(s)" in capsys.readouterr().out
+    # The first setup of a Hermes saves "refused" unless --ecc-only-phones is given.
+    path.unlink()
+    _cli(manager, izmir_cmd="setup", port=None, host=None, name="", yes=False, app_address=None)
+    assert json.loads(path.read_text())["allow_ecc_only_phones"] is False
 
 
 def test_gateway_setup_wizard_asks_about_ecc_only_phones(env, monkeypatch, capsys):

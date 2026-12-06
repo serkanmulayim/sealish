@@ -357,10 +357,13 @@ class Hub:
             logger.info("[Izmir] Post-quantum pairing is on for phones that support it")
             if not ecc_only_allowed():
                 logger.info("[Izmir] Phones that support only elliptic-curve cryptography are refused (setup setting)")
-        else:  # works as before post-quantum existed: P-256 for every phone
-            logger.warning("[Izmir] Post-quantum pairing is not available, every phone pairs with P-256: this "
-                           "Hermes's Python cannot do ML-KEM and ML-DSA (its `cryptography` needs OpenSSL 3.5 or "
-                           "newer)")
+            else:
+                logger.warning("[Izmir] Phones that support only elliptic-curve cryptography may pair (setup "
+                               "setting): they pair with P-256 only, without post-quantum protection")
+        else:
+            logger.warning("[Izmir] Post-quantum pairing is not available: this Hermes's Python cannot do ML-KEM "
+                           "and ML-DSA (its `cryptography` needs OpenSSL 3.5 or newer). A phone can pair only with "
+                           "P-256, without post-quantum protection, and only when the setup setting allows it")
             if not ecc_only_allowed():
                 logger.error("[Izmir] No phone can pair: the setup setting refuses phones with elliptic-curve "
                              "cryptography only, and post-quantum pairing is not available. Run `hermes izmir "
