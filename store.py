@@ -97,6 +97,13 @@ def sha256_hex(value: str) -> str:
     return hashlib.sha256(value.encode()).hexdigest()
 
 
+def clean_name(name: str, limit: int = 80) -> str:
+    """A device name as stored and shown: printable characters only, whitespace joined, at most ``limit`` long. The
+    name comes from the phone, and it is printed in the terminal and the log: escape codes must not get there."""
+    kept = "".join(ch if ch.isprintable() else " " for ch in str(name))
+    return " ".join(kept.split())[:limit] or "device"
+
+
 def normalize_code(code: str) -> str:
     """Upper-case code without separators or spaces."""
     return "".join(ch for ch in code.upper() if ch.isalnum())
@@ -369,7 +376,7 @@ class Store:
             self._db.execute("DELETE FROM pair_codes WHERE code_hash = ?", (code_hash,))
             device_id = uuid.uuid4().hex
             self._db.execute("INSERT INTO devices (id, name, created) VALUES (?, ?, ?)",
-                             (device_id, device_name[:80] or "device", time.time()))
+                             (device_id, clean_name(device_name), time.time()))
         return device_id
 
     def count_failed_guess(self) -> None:

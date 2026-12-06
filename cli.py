@@ -26,8 +26,9 @@ from typing import Callable, Optional
 
 from . import crypto, qr
 from .notifications import commands as notifications
-from .store import (DEFAULT_HOME_NAME, HOME_ENV, HOME_NAME_ENV, VOICE_ENV, PAIR_CODE_TTL_S, stt_ready, Store, deployment_dir, devices_store, relock_all,
-                    load_passphrase, load_shared_config, profile_id, save_passphrase, save_shared_config)
+from .store import (DEFAULT_HOME_NAME, HOME_ENV, HOME_NAME_ENV, VOICE_ENV, PAIR_CODE_TTL_S, stt_ready, Store, clean_name,
+                    deployment_dir, devices_store, relock_all, load_passphrase, load_shared_config, profile_id,
+                    save_passphrase, save_shared_config)
 
 DEFAULT_PORT = 8790  # same default as the adapter
 DEFAULT_HOST = "127.0.0.1"  # loopback only; a tunnel or proxy exposes it
@@ -280,7 +281,7 @@ def ecc_only_warning(store: Store) -> list[str]:
         return []
     return ([f"Warning: {len(weak)} paired phone(s) use elliptic-curve cryptography (P-256) only. All paired phones "
              "share the same keys, so no chat has post-quantum protection while they are paired:"]
-            + [f"  {d['id'][:12]}  {d['name']}  (last seen {_ago(d['last_seen'])})" for d in weak]
+            + [f"  {d['id'][:12]}  {clean_name(d['name'])}  (last seen {_ago(d['last_seen'])})" for d in weak]
             + [f"Pair them again with post-quantum cryptography (Android 17+, iOS 26+, newest app) and revoke the old "
                f"entry ({_cmd()} revoke <id>), or revoke all of them: {_cmd()} setup --no-ecc-only-phones"])
 
@@ -311,7 +312,7 @@ def settle_ecc_only(allow: bool, confirm: Callable[[str], bool]) -> bool:
         if old:
             print(f"  {len(old)} paired device(s) use elliptic-curve cryptography only and will stop working:")
             for d in old:
-                print(f"    {d['id'][:12]}  {d['name']}  (last seen {_ago(d['last_seen'])})")
+                print(f"    {d['id'][:12]}  {clean_name(d['name'])}  (last seen {_ago(d['last_seen'])})")
             if not confirm("  Revoke them and refuse such phones from now on?"):
                 print("  Nothing changed: " + ("phones that only support elliptic-curve cryptography stay allowed."
                                                if allowed else "these phones stay paired; new ones are refused."))
@@ -902,7 +903,9 @@ def handle(args: argparse.Namespace) -> None:
                 print(f"No paired devices. Run `{_cmd()} pair`.")
             for d in rows:
                 state = "revoked" if d["revoked"] else f"last seen {_ago(d['last_seen'])}"
-                print(f"  {d['id'][:12]}  {d['name']:<24}  {'post-quantum' if d['pq'] else 'P-256':<12}  {state}")
+                # Cleaned here too: a name stored before names were cleaned at pairing.
+                print(f"  {d['id'][:12]}  {clean_name(d['name']):<24}  {'post-quantum' if d['pq'] else 'P-256':<12}  "
+                      f"{state}")
             for line in ecc_only_warning(store):
                 print(line)
         elif args.izmir_cmd == "revoke":

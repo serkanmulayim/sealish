@@ -107,6 +107,40 @@ async def _paired(http, adapter, text: str, name: str = "device") -> App:
     return app
 
 
+def test_device_names_are_cleaned(env, monkeypatch, capsys):
+    """A device name from a phone is stored and printed without control characters: an escape code in it does not
+    reach the terminal, also for a name stored before names were cleaned."""
+    registry, manager, tmp_path = env
+    adapter = _adapter(registry, monkeypatch, [])
+    text = _pair_code(manager, capsys)
+
+    async def flow():
+        """Pair one phone whose name has escape codes and a line break."""
+        assert await adapter.connect()
+        try:
+            async with _client(adapter) as http:
+                await _paired(http, adapter, text, "evil\x1b[31mRED\x1b[0m\nsecond line" + "x" * 200)
+        finally:
+            await adapter.disconnect()
+
+    asyncio.run(flow())
+    store = sys.modules[type(adapter).__module__.rsplit(".", 1)[0] + ".store"]
+    assert store.clean_name("  a\tb\x00c  ") == "a b c" and store.clean_name("\x1b\n") == "device"
+    devices = store.devices_store()
+    try:
+        name = devices.devices()[0]["name"]
+        assert name.startswith("evil [31mRED [0m second line") and len(name) == 80
+        devices._db.execute("UPDATE devices SET name = ?", ("old\x1b[2Jname",))  # as stored by an older Izmir
+    finally:
+        devices.close()
+    capsys.readouterr()
+    for command in ("devices", "pair", "status"):
+        _cli(manager, izmir_cmd=command)
+    out = capsys.readouterr().out
+    listing = "\n".join(line for line in out.splitlines() if "name" in line and "izmir1." not in line)
+    assert "old [2Jname" in listing and "\x1b" not in listing
+
+
 def test_ids_are_matched_whole(env):
     """A client-chosen id is 8-64 characters of [A-Za-z0-9_-] and nothing after them, also no line break."""
     _, manager, _ = env

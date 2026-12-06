@@ -26,7 +26,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from . import crypto
 from .notifications.notifier import Notifier
 from .openapi import ROUTES
-from .store import Store, ecc_only_allowed, load_passphrase
+from .store import Store, clean_name, ecc_only_allowed, load_passphrase
 
 logger = logging.getLogger(__name__)
 
@@ -622,7 +622,7 @@ class Hub:
             resp_key, resp_aad = crypto.pair_resp_key(es, ee, psk), crypto.pair_resp_aad(app_epk, server_epk)
         payload = {"device_id": device_id, **self._wrapped_keys(device_id, agree_public, kem_public)}
         answer["box"] = crypto.b64e(crypto.seal(resp_key, json.dumps(payload).encode(), resp_aad))
-        logger.info("izmir: paired device %s (%s, %s)", device_id[:8], device_name[:40],
+        logger.info("izmir: paired device %s (%s, %s)", device_id[:8], clean_name(device_name, 40),
                     "post-quantum" if pq else "P-256")
         return web.json_response(answer)
 
