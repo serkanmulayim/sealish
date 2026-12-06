@@ -69,7 +69,7 @@ def homes(root: Path) -> list[tuple[str, Path]]:
     found = [("default", root)]
     if profiles.is_dir() and not profiles.is_symlink():
         found += [(p.name, p) for p in sorted(profiles.iterdir())
-                  if p.is_dir() and not p.is_symlink() and PROFILE_NAME.match(p.name)]
+                  if p.is_dir() and not p.is_symlink() and PROFILE_NAME.fullmatch(p.name)]
     return found
 
 

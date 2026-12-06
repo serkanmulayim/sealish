@@ -60,7 +60,9 @@ PAGE_DEFAULT, PAGE_MAX = 50, 200  # items per page for conversation and message 
 MAX_WAIT_S = 600  # longest sync long-poll (apps in the background wait minutes, answered at once on news)
 TYPING_TTL_S = 8.0  # a typing signal is shown this long unless renewed
 PAIR_LIMIT = (10, 60.0)  # at most 10 pairing attempts per 60 s, from anywhere
-ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")  # client-chosen message and conversation ids
+# Client-chosen message, conversation and file ids. Checked with fullmatch: "$" with match() would also accept
+# an id that ends in a line break.
+ID_RE = re.compile(r"[A-Za-z0-9_-]{8,64}")
 # A request nonce: base64url, 16-64 characters. No other character, so a nonce cannot carry the "|" that separates
 # the parts of the signed strings.
 NONCE_RE = re.compile(r"[A-Za-z0-9_-]{16,64}")
@@ -152,7 +154,7 @@ class ProfileApi:
         if isinstance(page, web.Response):
             return page
         conversation_id = request.match_info["item_id"]
-        found = self.store.messages_page(conversation_id, *page) if ID_RE.match(conversation_id) else None
+        found = self.store.messages_page(conversation_id, *page) if ID_RE.fullmatch(conversation_id) else None
         if found is None:
             return _error(404, "not_found", "No such conversation.")
         messages, more = found
@@ -205,7 +207,7 @@ class ProfileApi:
     async def delete_conversation(self, request: web.Request) -> web.Response:
         """Delete a conversation and everything Izmir keeps for it."""
         conversation_id = request.match_info["item_id"]
-        if not ID_RE.match(conversation_id) or not self.store.delete_conversation(conversation_id):
+        if not ID_RE.fullmatch(conversation_id) or not self.store.delete_conversation(conversation_id):
             return _error(404, "not_found", "No such conversation.")
         self.stop_typing(conversation_id)
         self.notify()
@@ -219,7 +221,7 @@ class ProfileApi:
         (with the file key). Izmir cannot read it before that.
         """
         conversation_id, file_id = request.query.get("conversation_id", ""), request.query.get("id", "")
-        if not ID_RE.match(conversation_id) or not ID_RE.match(file_id):
+        if not ID_RE.fullmatch(conversation_id) or not ID_RE.fullmatch(file_id):
             return _error(400, "bad_id", "conversation_id and id must be 8-64 characters [A-Za-z0-9_-].")
         if self.store.is_deleted(conversation_id):
             return _error(410, "deleted", "This conversation was deleted; start a new one.")
@@ -240,7 +242,7 @@ class ProfileApi:
         body = await _json(request)
         message_id, conversation_id = str(body.get("id") or ""), str(body.get("conversation_id") or "")
         mtype = str(body.get("type") or "")
-        if not ID_RE.match(message_id) or not ID_RE.match(conversation_id):
+        if not ID_RE.fullmatch(message_id) or not ID_RE.fullmatch(conversation_id):
             return _error(400, "bad_id", "id and conversation_id must be 8-64 characters [A-Za-z0-9_-].")
         if mtype not in ("text", "file"):
             return _error(400, "bad_type", "type must be text or file.")
@@ -757,7 +759,7 @@ async def _json(request: web.Request) -> dict[str, Any]:
 def _page_query(request: web.Request) -> "tuple[str, int] | web.Response":
     """(before, limit) from ?before=<id>&limit=<1-200> (default 50), or a 400 answer."""
     before, limit = request.query.get("before", ""), request.query.get("limit", str(PAGE_DEFAULT))
-    if (before and not ID_RE.match(before)) or not limit.isdigit() or not 1 <= int(limit) <= PAGE_MAX:
+    if (before and not ID_RE.fullmatch(before)) or not limit.isdigit() or not 1 <= int(limit) <= PAGE_MAX:
         return _error(400, "bad_query", f"before must be an id; limit 1-{PAGE_MAX}.")
     return before, int(limit)
 

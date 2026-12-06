@@ -107,6 +107,18 @@ async def _paired(http, adapter, text: str, name: str = "device") -> App:
     return app
 
 
+def test_ids_are_matched_whole(env):
+    """A client-chosen id is 8-64 characters of [A-Za-z0-9_-] and nothing after them, also no line break."""
+    _, manager, _ = env
+    package = manager._cli_commands["izmir"]["handler_fn"].__module__.rsplit(".", 1)[0]
+    from importlib import import_module
+    server = import_module(package + ".server")
+    assert server.ID_RE.fullmatch("abcdefgh") and server.ID_RE.fullmatch("A-b_9" * 12)
+    for bad in ("abcdefgh\n", "abcdefg", "a" * 65, "abcd/efgh", "abcdefgh ", ""):
+        assert not server.ID_RE.fullmatch(bad), bad
+    assert not server.NONCE_RE.fullmatch("A" * 22 + "\n")
+
+
 def test_pair_send_sync_reply_metrics_files(env, monkeypatch, capsys):
     """The whole app flow against the real adapter and server, encrypted end to end."""
     registry, manager, tmp_path = env

@@ -504,7 +504,7 @@ def _profiles() -> list[tuple[str, bool]]:
     """Every profile of this Hermes ("default" first) and whether Izmir is enabled in it (its .env)."""
     root = _root_home()
     homes = [("default", root)] + [(p.name, p) for p in sorted((root / "profiles").glob("*"))
-                                   if p.is_dir() and PROFILE_NAME.match(p.name)]
+                                   if p.is_dir() and PROFILE_NAME.fullmatch(p.name)]
     out = []
     for name, home in homes:
         try:
