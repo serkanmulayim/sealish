@@ -2775,6 +2775,33 @@ def test_ecc_only_phones_are_refused_by_default(env, monkeypatch, capsys):
     assert "Warning: 1 paired phone(s)" in out and "android16" in out and "android17" not in out.split("Warning:")[1]
     _cli(manager, izmir_cmd="devices")
     assert "Warning: 1 paired phone(s)" in capsys.readouterr().out
+    # `setup --no-ecc-only-phones` offers to revoke it although the setting already refuses such phones; two more
+    # phones of that kind (entries made directly) go with it, and all three cost one new encryption key.
+    devices = store.devices_store()
+    try:
+        first = devices.ecc_only_devices()[0]
+        row = devices._db.execute("SELECT agree_public, sign_public FROM devices WHERE id = ?", (first["id"],)).fetchone()
+        for name in ("extra-1", "extra-2"):
+            extra = devices.redeem_pair_code(devices.new_pair_code(), name)
+            devices.set_device_keys(extra, bytes(row["agree_public"]), bytes(row["sign_public"]))
+        keys_before = len(devices.keyring.ids()) + len(devices.keyring.retired())
+    finally:
+        devices.close()
+    setup = dict(izmir_cmd="setup", port=None, host=None, name="", app_address=None)
+    monkeypatch.setattr("builtins.input", lambda q: "n")
+    _cli(manager, **setup, yes=False, ecc_only_phones=False)
+    assert "these phones stay paired; new ones are refused" in capsys.readouterr().out
+    _cli(manager, **setup, yes=True, ecc_only_phones=False)
+    out = capsys.readouterr().out
+    assert "Revoked 3 device(s); a new encryption key was started." in out
+    devices = store.devices_store()
+    try:
+        assert devices.ecc_only_devices() == []
+        assert len(devices.keyring.ids()) + len(devices.keyring.retired()) == keys_before + 1
+    finally:
+        devices.close()
+    _cli(manager, izmir_cmd="devices")
+    assert "Warning:" not in capsys.readouterr().out
     # The first setup of a Hermes saves "refused" unless --ecc-only-phones is given.
     path.unlink()
     _cli(manager, izmir_cmd="setup", port=None, host=None, name="", yes=False, app_address=None)

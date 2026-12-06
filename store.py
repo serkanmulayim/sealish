@@ -431,6 +431,19 @@ class Store:
         """The paired devices that are not revoked and use P-256 only (no post-quantum keys), newest first."""
         return [d for d in self.devices() if not d["revoked"] and not d["pq"] and d["paired"]]
 
+    def revoke_devices(self, device_ids: list[str]) -> int:
+        """Revoke the devices with exactly these ids and start one new KEK for all of them; returns how many were
+        revoked. A revoked device's notification topic is forgotten: nothing is posted to it any more."""
+        count = 0
+        with self._lock:
+            for device_id in device_ids:
+                count += self._db.execute("UPDATE devices SET revoked = 1 WHERE id = ? AND revoked = 0",
+                                          (device_id,)).rowcount
+            self._db.execute("DELETE FROM notify_topics WHERE device_id IN (SELECT id FROM devices WHERE revoked = 1)")
+        if count:
+            self.keyring.rotate()  # a revoked device cannot read anything new, even if it gets the ciphertext
+        return count
+
     def revoke_device(self, device_id_prefix: str) -> int:
         """Revoke devices whose id starts with the given prefix and start a new KEK; returns how many. A revoked
         device's notification topic is forgotten: nothing is posted to it any more."""

@@ -288,39 +288,46 @@ def ecc_only_warning(store: Store) -> list[str]:
 def settle_ecc_only(allow: bool, confirm: Callable[[str], bool]) -> bool:
     """Apply the answer to the setup question "allow ECC-only phones?"; returns the setting afterwards (True =
     allowed). Refusing them needs the post-quantum algorithms on this Hermes, and revokes the ECC-only phones
-    that are paired, after ``confirm`` says yes; without it nothing changes."""
+    that are paired, after ``confirm`` says yes; without it nothing changes. Phones paired that way while the
+    setting already refuses them (from an earlier setting) are offered for revoking too."""
     shared = load_shared_config()
     if shared is None:
         raise SystemExit(f"izmir: run `{_cmd()} setup` first.")
-    if allow == shared["allow_ecc_only_phones"]:
-        return allow
+    allowed = shared["allow_ecc_only_phones"]
     if allow:
-        save_shared_config(shared["host"], shared["port"], allow_ecc_only_phones=True)
-        print("  ✓ Phones that only support elliptic-curve cryptography can pair again.")
+        if not allowed:
+            save_shared_config(shared["host"], shared["port"], allow_ecc_only_phones=True)
+            print("  ✓ Phones that only support elliptic-curve cryptography can pair again.")
         return True
-    if not crypto.pq_available():
+    if allowed and not crypto.pq_available():
         print(f"  Not changed: ECC-only phones cannot be refused here, because no phone could pair then: {PQ_MISSING}")
         return True
-    store = devices_store()
-    try:
+    if not (deployment_dir() / "deployment.db").exists():  # nothing is paired yet: no database is made for the check
+        old, store = [], None
+    else:
+        store = devices_store()
         old = store.ecc_only_devices()
+    try:
         if old:
             print(f"  {len(old)} paired device(s) use elliptic-curve cryptography only and will stop working:")
             for d in old:
                 print(f"    {d['id'][:12]}  {d['name']}  (last seen {_ago(d['last_seen'])})")
             if not confirm("  Revoke them and refuse such phones from now on?"):
-                print("  Nothing changed: phones that only support elliptic-curve cryptography stay allowed.")
-                return True
-        # Saved first: nobody pairs this way meanwhile.
-        save_shared_config(shared["host"], shared["port"], allow_ecc_only_phones=False)
-        for d in old:
-            store.revoke_device(d["id"])
+                print("  Nothing changed: " + ("phones that only support elliptic-curve cryptography stay allowed."
+                                               if allowed else "these phones stay paired; new ones are refused."))
+                return allowed
+        if allowed:  # saved first: nobody pairs this way meanwhile
+            save_shared_config(shared["host"], shared["port"], allow_ecc_only_phones=False)
         if old:
+            # One call for all of them: one new encryption key, not one per device.
+            store.revoke_devices([d["id"] for d in old])
             print(f"  Revoked {len(old)} device(s); a new encryption key was started.")
             print("  " + relock_report(store).replace("\n", "\n  "))
     finally:
-        store.close()
-    print("  ✓ Only phones with post-quantum cryptography (PQC) can pair now: Android 17+ or iOS 26+.")
+        if store is not None:
+            store.close()
+    if allowed or old:
+        print("  ✓ Only phones with post-quantum cryptography (PQC) can pair now: Android 17+ or iOS 26+.")
     return False
 
 

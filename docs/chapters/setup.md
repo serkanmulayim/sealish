@@ -110,14 +110,14 @@ Without the question: `hermes izmir setup --ecc-only-phones` or `--no-ecc-only-p
   protection ([security](security.md#26-an-attacker-who-can-break-elliptic-curve-cryptography)).
 - A setup that already saved "yes" keeps it, also one that only pressed Enter at the question while "yes" was
   the default. `hermes izmir status` shows the saved answer.
-- ECC-only phones that are paired keep working after "no" was saved by any other way than this question (for
-  example a settings file without an answer). `pair`, `devices` and `status` then print a warning that names
-  them and says how to revoke them.
+- An ECC-only phone that is paired keeps working until it is revoked. While one is paired, `pair`, `devices` and
+  `status` print a warning that names it.
 - "No" does not remove P-256 from pairing. A phone with PQC still pairs with P-256 **together with** ML-KEM-1024
   and ML-DSA-87; only phones that have P-256 alone are refused.
-- Switching to "no" while ECC-only phones are paired: `setup` lists them, says that they will stop working and
-  asks. With yes it revokes them (a [key rotation](encryption-and-pairing-protocol.md#7-key-rotation) follows);
-  without it nothing changes. `--yes` answers the question.
+- Answering "no" while ECC-only phones are paired: `setup` lists them, says that they will stop working and
+  asks. With yes it revokes all of them (one [key rotation](encryption-and-pairing-protocol.md#7-key-rotation)
+  follows); without it nothing changes. `--yes` answers the question. This also happens when the saved answer is
+  already "no".
 - A Hermes whose Python lacks the algorithms cannot switch from "yes" to "no": no phone could pair then.
   `setup` says so. A new setup there starts with "no": `pair` makes no code and says how to allow such phones.
 - `hermes izmir status` shows the answer in the line "ECC-only phones".
