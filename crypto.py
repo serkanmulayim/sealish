@@ -541,6 +541,19 @@ CREATE TABLE IF NOT EXISTS keks (
 """
 
 
+def write_private(path: Path, data: bytes) -> None:
+    """Write a file that only its owner may read (0600), replacing an existing one. The mode is set when the file
+    is created, not afterwards: with write-then-chmod it is readable by others for a moment."""
+    temp = path.with_name(f".{path.name}.{secrets.token_hex(8)}")
+    fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        os.replace(temp, path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
 class Keyring:
     """The deployment's server keys: master key (file), static pairing key (file) and the KEKs (in the DB).
 
@@ -568,17 +581,22 @@ class Keyring:
             self.rotate()
 
     def _secret_file(self, name: str, make: Callable[[], bytes]) -> bytes:
-        """Read a secret file, creating it (0600) on first use."""
+        """Read a secret file, creating it (0600) on first use; an existing one that others can read is set back
+        to 0600."""
         path = self._folder / name
         if not path.exists():
-            data = make()
+            # Written under another name and linked into place: the file appears complete or not at all, so a
+            # second process (another profile's plugin copy) never reads a half-written key.
+            temp = self._folder / f".{name}.{secrets.token_hex(8)}"
+            write_private(temp, make())
             try:
-                fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-            except FileExistsError:  # another profile's plugin copy created it first
-                time.sleep(0.2)
-                return path.read_bytes()
-            with os.fdopen(fd, "wb") as f:
-                f.write(data)
+                os.link(temp, path)  # fails when the other process was first: its file is used
+            except FileExistsError:
+                pass
+            finally:
+                temp.unlink(missing_ok=True)
+        if path.stat().st_mode & 0o077:
+            path.chmod(0o600)
         return path.read_bytes()
 
     def _tls_file(self) -> Path:

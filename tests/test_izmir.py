@@ -107,6 +107,49 @@ async def _paired(http, adapter, text: str, name: str = "device") -> App:
     return app
 
 
+def test_secret_files_are_private_from_the_start(env, monkeypatch, capsys):
+    """Key files, settings, the passphrase file, the databases and uploads are created with mode 0600 (not
+    created open and closed afterwards); a key file that became readable by others is set back."""
+    registry, manager, tmp_path = env
+    adapter = _adapter(registry, monkeypatch, [])
+    package = type(adapter).__module__.rsplit(".", 1)[0]
+    store, crypto = sys.modules[package + ".store"], sys.modules[package + ".crypto"]
+    modes: list[tuple[str, int]] = []  # (file name, mode asked for) of every file created
+    real_open = os.open
+
+    def recording_open(path, flags, mode=0o777, **kwargs):
+        """os.open that notes the mode of each file it creates."""
+        if flags & os.O_CREAT:
+            modes.append((os.path.basename(str(path)), mode))
+        return real_open(path, flags, mode, **kwargs)
+
+    old_mask = os.umask(0)  # nothing is hidden by the process's own mask
+    monkeypatch.setattr(os, "open", recording_open)
+    try:
+        folder = store.deployment_dir()
+        for name in ("master.key", "server_key.pem", "deployment.db"):
+            (folder / name).unlink(missing_ok=True)
+        store.save_passphrase("correct horse battery")
+        store.save_shared_config("127.0.0.1", 1)
+        devices = store.devices_store()
+        chats = store.chats_store(devices.keyring)
+        chats.put_blob("c" * 12, "f" * 12, b"sealed bytes")
+        made = [folder / n for n in ("master.key", "server_key.pem", "deployment.db", "config.json",
+                                      store.PASSPHRASE_FILE)] + [chats.path, chats.files_dir / ("f" * 12)]
+        assert all(p.stat().st_mode & 0o777 == 0o600 for p in made), [oct(p.stat().st_mode) for p in made]
+        assert modes and all(mode == 0o600 for _, mode in modes), modes
+        assert not [p.name for p in folder.iterdir() if p.name.startswith(".")]  # no temporary file is left
+        # A key file that others can read (e.g. restored from a backup) is set back when it is read.
+        (folder / "master.key").chmod(0o644)
+        devices.close()
+        devices = store.devices_store()
+        assert (folder / "master.key").stat().st_mode & 0o777 == 0o600
+        devices.close()
+        chats.close()
+    finally:
+        os.umask(old_mask)
+
+
 def test_wrong_passphrase_tokens_are_limited(env, monkeypatch, capsys):
     """With a passphrase set, at most 10 wrong tokens a minute are answered "wrong"; more get 429. The right token
     and a request without a token are never limited."""

@@ -256,9 +256,9 @@ def save_shared_config(host: str, port: int, app_address: Optional[str] = None,
         tls_proxy = saved.get("tls_proxy", False)
     if allow_ecc_only_phones is None:
         allow_ecc_only_phones = saved.get("allow_ecc_only_phones", False)
-    path.write_text(json.dumps({"host": host, "port": port, "app_address": app_address, "tls_proxy": tls_proxy,
-                                "allow_ecc_only_phones": allow_ecc_only_phones}, indent=2) + "\n")
-    path.chmod(0o600)
+    crypto.write_private(path, (json.dumps({
+        "host": host, "port": port, "app_address": app_address, "tls_proxy": tls_proxy,
+        "allow_ecc_only_phones": allow_ecc_only_phones}, indent=2) + "\n").encode())
 
 
 def ecc_only_allowed() -> bool:
@@ -285,8 +285,7 @@ def save_passphrase(passphrase: Optional[str]) -> None:
         return
     salt = secrets.token_bytes(crypto.SALT_BYTES)
     key = crypto.passphrase_key(passphrase, salt)
-    path.write_text(json.dumps({"salt": crypto.b64e(salt), "key": crypto.b64e(key)}) + "\n")
-    path.chmod(0o600)
+    crypto.write_private(path, (json.dumps({"salt": crypto.b64e(salt), "key": crypto.b64e(key)}) + "\n").encode())
 
 
 class Store:
@@ -300,6 +299,8 @@ class Store:
         self._lock = threading.Lock()  # one writer at a time inside this process
         self._key_use = KeyUse(keyring.folder) if keyring is not None else None  # held while sealing (chats only)
         self._nonces_swept = 0.0  # when expired request nonces were last deleted
+        if not path.exists():  # created 0600 here: SQLite would create it with the default mode
+            os.close(os.open(path, os.O_WRONLY | os.O_CREAT, 0o600))
         self._db = sqlite3.connect(str(path), check_same_thread=False, isolation_level=None)  # autocommit
         self._db.row_factory = sqlite3.Row
         self._db.execute("PRAGMA journal_mode=WAL")
@@ -855,8 +856,7 @@ class Store:
     def put_blob(self, conversation_id: str, file_id: str, blob: bytes) -> dict[str, Any]:
         """Keep an encrypted file as is (an app's upload, or one sealed by add_file); returns its row."""
         path = self.files_dir / file_id
-        path.write_bytes(blob)
-        path.chmod(0o600)
+        crypto.write_private(path, blob)
         with self._lock:
             self._db.execute("INSERT OR REPLACE INTO files (id, conversation_id, size, path) VALUES (?, ?, ?, ?)",
                              (file_id, conversation_id, len(blob), str(path)))
