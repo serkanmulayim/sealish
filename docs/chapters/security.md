@@ -171,6 +171,9 @@ Added for [post-quantum mode](encryption-and-pairing-protocol.md#the-two-modes) 
 | Device ML-KEM-1024 key | iOS: Secure Enclave. Android: a software key in the app's data, encrypted by a Keystore AES key (Android's Keystore has no ML-KEM) | Second secret of every KEK delivery |
 | Device ML-DSA-87 key | iOS: Secure Enclave. Android: the Keystore where its hardware supports ML-DSA, otherwise stored like the ML-KEM key | Second signature on every request |
 
+On iOS 26 the app saves the KEKs encrypted under a key that opens only with a secret from the Secure Enclave's
+ML-KEM key, so a copy of the phone's Keychain does not give them. On older iOS that key is a Keychain item.
+
 On Android the app asks for the StrongBox chip for its ML-DSA key and for the AES key, and uses the Keystore's
 default place when the phone has no such chip or the chip is too slow. The app's Settings, under the Hermes, says
 where each key is. A software key can be copied by malware that fully controls the phone: revoke the device and
