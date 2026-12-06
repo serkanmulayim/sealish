@@ -204,6 +204,8 @@ class ProfileApi:
         """Rename a conversation: {title: envelope} (1-60 characters after trimming)."""
         body = await _json(request)
         conversation_id = request.match_info["item_id"]
+        if self.store.old_key(body.get("title")):
+            return _old_key()
         try:
             title = self.store.open_title(conversation_id, body.get("title"))
         except crypto.CryptoError:
@@ -267,6 +269,8 @@ class ProfileApi:
             return web.json_response({"message": existing})
         if self.store.is_deleted(conversation_id):
             return _error(410, "deleted", "This conversation was deleted; start a new one.")
+        if self.store.old_key(body.get("enc")):
+            return _old_key()
         try:
             plain = self.store.open_body(conversation_id, message_id, "user", mtype, body.get("enc"))
         except crypto.CryptoError:
@@ -292,7 +296,7 @@ class ProfileApi:
             self.notifier.asked(request[DEVICE_KEY]["id"], self.profile)
         if cursor < 0:  # a client that only wants news from now on (e.g. a background notifier)
             return web.json_response({"events": [], "cursor": self.store.last_seq(), "more": False, "typing": [],
-                                      "boot": self.boot})
+                                      "boot": self.boot, "kek": self.store.keyring.current()[0]})
         deadline = time.monotonic() + wait
         device_id = request[DEVICE_KEY]["id"]
         waited = False
@@ -314,8 +318,11 @@ class ProfileApi:
             return _revoked_refusal(device_id)
         now = time.time()
         typing = [c for c, until in self._typing.items() if until > now]
+        # "kek": the current KEK's id in every answer, so an app fetches the keys right after a rotation and
+        # does not go on sealing with a KEK that a revoked device also holds.
         return web.json_response({"events": events, "cursor": events[-1]["seq"] if events else cursor,
-                                  "more": len(events) >= 500, "typing": typing, "boot": self.boot})
+                                  "more": len(events) >= 500, "typing": typing, "boot": self.boot,
+                                  "kek": self.store.keyring.current()[0]})
 
     async def answer_card(self, request: web.Request) -> web.Response:
         """Answer an approval or clarify card with one of its option values (or "other")."""
@@ -817,6 +824,13 @@ def _headers(response: web.Response) -> web.Response:
     response.headers["Cache-Control"] = "no-store"
     response.headers["X-Content-Type-Options"] = "nosniff"
     return response
+
+
+def _old_key() -> web.Response:
+    """The refusal for a message or title sealed with a KEK that is not the current one (the app fetches the keys
+    and sends it again)."""
+    return _error(409, "old_key", "This was sealed with an encryption key that is no longer used. Fetch the keys "
+                                  "(GET /v1/keys) and send it again.")
 
 
 def _revoked_refusal(device_id: str) -> web.Response:

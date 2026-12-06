@@ -171,11 +171,23 @@ class App:
         return self.c.seal_json(self.current, self.keks[self.current], body,
                                 lambda k: self.c.msg_aad(conv, mid, sender, mtype, k))
 
-    async def send(self, profile: str, conv: str, text: str, mid: Optional[str] = None):
-        """Send a text message; returns the httpx response."""
+    async def send(self, profile: str, conv: str, text: str, mid: Optional[str] = None, follow_keys: bool = True):
+        """Send a text message; returns the httpx response. Refused with ``old_key`` (Izmir rotated its KEK since
+        this app fetched the keys), the app fetches the keys and sends it once more, sealed with the new KEK;
+        ``follow_keys`` False returns the refusal instead."""
         mid = mid or uuid.uuid4().hex
-        return await self.http.post(f"/v1/p/{profile}/messages", json={
-            "id": mid, "conversation_id": conv, "type": "text", "enc": self.seal_body(conv, mid, "text", {"text": text})})
+
+        async def post():
+            """One attempt, sealed with the KEK this app takes as current."""
+            return await self.http.post(f"/v1/p/{profile}/messages", json={
+                "id": mid, "conversation_id": conv, "type": "text",
+                "enc": self.seal_body(conv, mid, "text", {"text": text})})
+
+        r = await post()
+        if follow_keys and r.status_code == 409 and r.json()["error"]["code"] == "old_key":
+            await self.refresh_keys()
+            r = await post()
+        return r
 
     async def upload(self, profile: str, conv: str, data: bytes) -> tuple[Any, str, bytes]:
         """Encrypt and upload a file; returns (response, file id, file key)."""

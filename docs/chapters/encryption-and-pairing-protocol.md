@@ -444,7 +444,8 @@ A rotation starts a new KEK: `hermes izmir rotate-keys`, and automatically on `h
 | 1. Rotate | A new KEK is created; new messages and titles use it |
 | 2. Re-lock | Every stored message, title and sync-log copy, in every profile, is opened and sealed again with the new KEK |
 | 3. Retire | The old KEK is no longer handed out to devices. Izmir keeps it; no KEK is ever deleted |
-| 4. Apps follow | An app that sees an unknown KEK id calls `GET /v1/keys` and gets the current KEK ([key delivery](#5-key-delivery)) |
+| 4. Apps follow | Every `sync` response names the current KEK id (`kek`). An app that sees an unknown KEK id calls `GET /v1/keys` and gets the current KEK ([key delivery](#5-key-delivery)) |
+| 5. Old KEK refused | A message or title sealed with a KEK that is not the current one gets 409 `old_key`; the app fetches the keys and sends it again. A revoked device also holds the old KEK, so nothing new is accepted under it |
 
 ```mermaid
 sequenceDiagram
@@ -454,7 +455,7 @@ sequenceDiagram
     Note over I: Rotate: create a new KEK
     Note over I: Re-lock: seal every stored item again with the new KEK
     Note over I: Retire the old KEK: keep it, stop handing it out
-    I->>A: Sync: event "keys" and envelopes name the new KEK id
+    I->>A: Sync: "kek", event "keys" and envelopes name the new KEK id
     Note over A: This KEK id is unknown
     A->>I: GET /v1/keys (signed)
     Note over I: Lock the current KEK to this device's agreement key

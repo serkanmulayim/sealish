@@ -52,7 +52,7 @@ what post-quantum mode adds is listed under it.
 | `PATCH /v1/p/{p}/conversations/{id}` | yes | `{title:<envelope>}` | `{conversation}` |
 | `DELETE /v1/p/{p}/conversations/{id}` | yes | – | `{hermes_session: deleted\|pending}`; also deletes Hermes's sessions of that chat |
 | `POST /v1/p/{p}/messages` | yes | `{id, conversation_id, type: text\|file, enc:<envelope>}` | `{message}` |
-| `GET /v1/p/{p}/sync` | yes | `?cursor=<n>&wait=<0-600>` | `{events, cursor, more, typing}` |
+| `GET /v1/p/{p}/sync` | yes | `?cursor=<n>&wait=<0-600>` | `{events, cursor, more, typing, boot, kek}` |
 | `POST /v1/p/{p}/files?conversation_id=…&id=…` | yes | the encrypted file | `{file:{id, size}}` |
 | `GET /v1/p/{p}/files/{id}` | yes | – | the encrypted file |
 | `POST /v1/p/{p}/cards/{message_id}/answer` | yes | `{value}` | `{message}` (the card, now closed) |
@@ -152,7 +152,9 @@ waiting up to `wait` seconds when there are none.
 conversations where Hermes is typing. `boot` changes each time Izmir starts: a new value means Hermes restarted
 and is back. Unknown kinds are ignored. `cursor=0` replays the whole history. Behind an
 HTTPS proxy that limits request time ([proxy route](setup.md#2-setup); Cloudflare: about
-120 s), keep `wait` below the limit, e.g. 90.
+120 s), keep `wait` below the limit, e.g. 90. `kek` is the id of the current KEK: an app that
+does not have it calls `GET /v1/keys` before it seals anything, and a message sealed with another KEK gets 409
+`old_key` ([key rotation](encryption-and-pairing-protocol.md#7-key-rotation)).
 
 **Starting on a new device**, without replaying everything:
 
@@ -175,7 +177,7 @@ Errors: HTTP status plus `{"error": {"code", "message"}}`; `unauthorized` for a 
 `error.device`, its id ([refusals](encryption-and-pairing-protocol.md#refusals)). Codes: `unauthorized` / `bad_signature` / `bad_time` /
 `replayed` / `pq_signature_required` (401), `pq_expected` / `pq_unavailable` (403, pairing in the wrong
 [mode](encryption-and-pairing-protocol.md#steps-in-post-quantum-mode)), `pq_required` (403, pairing with P-256 only while [ECC-only phones](setup.md#ecc-only-phones) are refused, which is the default; apps show its `message`), `bad_code` / `bad_passphrase` / `passphrase_required` / `not_allowed` (403), `unknown_profile` / `not_found` (404), `card_closed` /
-`exists` / `last_profile` (409), `deleted` (410), `too_big` (413), `app_outdated` / `server_outdated` / `bad_protocol` (426),
+`exists` / `last_profile` / `old_key` (409), `deleted` (410), `too_big` (413), `app_outdated` / `server_outdated` / `bad_protocol` (426),
 `rate_limited` (429); 400: `bad_pairing`, `bad_enc`, `bad_type`, `bad_value`, `bad_id`, `bad_text`, `bad_title`, `bad_name`,
 `bad_file`, `bad_query`, `bad_request`, `empty`.
 

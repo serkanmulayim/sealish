@@ -511,6 +511,11 @@ class Store:
         with self._key_use.hold(), self._lock:
             yield
 
+    def old_key(self, envelope: Any) -> bool:
+        """Whether an envelope from an app names a KEK that is not the current one. After a rotation (a revoke
+        starts one) an older KEK is also held by the revoked device, so nothing new is accepted under it."""
+        return isinstance(envelope, dict) and envelope.get("kek") != self.keyring.current()[0]
+
     def relock(self, held: bool = False) -> tuple[int, int]:
         """Lock every stored title, message body and their copies in the sync log again with the current KEK:
         (changed, unreadable). Each item is opened and sealed again (new DEK, same plain content) and replaced

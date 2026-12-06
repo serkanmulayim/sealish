@@ -1313,6 +1313,16 @@
               }
             }
           },
+          "409": {
+            "description": "Error (see the API errors)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "410": {
             "description": "Error (see the API errors)",
             "content": {
@@ -1424,6 +1434,16 @@
             }
           },
           "404": {
+            "description": "Error (see the API errors)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
             "description": "Error (see the API errors)",
             "content": {
               "application/json": {
@@ -2566,6 +2586,10 @@
           "boot": {
             "type": "string",
             "description": "changes each time Izmir starts (a restart)"
+          },
+          "kek": {
+            "type": "string",
+            "description": "id of the current KEK; an app that lacks it fetches the keys"
           }
         },
         "required": [

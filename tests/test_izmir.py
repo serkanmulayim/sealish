@@ -2602,11 +2602,23 @@ def test_rotation_locks_stored_items_again_and_retires_the_old_key(env, monkeypa
                 ids = keyring.ids()
                 assert len(ids) == 1 and ids[0] != old_id  # the old KEK is not handed out any more
                 assert adapter._store.kek_ids_in_use() == {ids[0]}
-                # It stays, for one purpose: a device that has not heard of the rotation still sends with it.
+                # It stays on this machine (a backup from before the rotation still opens), but nothing new is
+                # accepted under it: a device that has not heard of the rotation is told to fetch the keys.
                 assert keyring.retired() == [old_id]
+                refused = await first.send("default", conv, "sealed with the old key", follow_keys=False)
+                assert first.current == old_id and refused.status_code == 409
+                assert refused.json()["error"]["code"] == "old_key" and len(received) == 2
+                title = first.c.seal_envelope(old_id, first.keks[old_id], b"New name",
+                                              lambda kek: first.c.title_aad(conv, kek))
+                renamed = await h1.patch(f"/v1/p/default/conversations/{conv}", json={"title": title})
+                assert renamed.status_code == 409 and renamed.json()["error"]["code"] == "old_key"
+                # Every sync answer names the current KEK, so the app knows before it sends anything.
+                for params in ({"cursor": -1}, {"cursor": 0, "wait": 0}):
+                    assert (await h1.get("/v1/p/default/sync", params=params)).json()["kek"] == ids[0]
+                # The app's send fetches the keys after the refusal and sends once more.
                 sent = await first.send("default", conv, "sealed with the old key")
-                assert first.current == old_id and sent.status_code == 200
-                assert sent.json()["message"]["enc"]["kek"] == ids[0]  # stored with the current KEK
+                assert sent.status_code == 200 and first.current == ids[0]
+                assert sent.json()["message"]["enc"]["kek"] == ids[0]
                 await _wait_for(lambda: len(received) == 3)
 
                 # Devices paired after the rotation hold only the current KEK and read everything old.
@@ -2635,7 +2647,7 @@ def test_rotation_locks_stored_items_again_and_retires_the_old_key(env, monkeypa
                         with pytest.raises(Exception):
                             crypto.unseal(old_kek, crypto.b64d(m["enc"]["dek"]), dek_aad)
                     with pytest.raises(crypto.CryptoError):
-                        first.open_message(m)  # this app has not fetched the new KEK yet
+                        first_pq.open_message(m)  # this app has not fetched the new KEK yet
                 # Devices paired before fetch the new KEK and go on; they keep the old one for their own cache.
                 for app in (first, first_pq):
                     await app.refresh_keys()
