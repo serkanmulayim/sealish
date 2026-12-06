@@ -504,7 +504,10 @@ class Hub:
         device = self.devices.device(device_id)
         if device is None:
             return None, outdated or _error(401, "unauthorized", "Unknown device; pair it again."), False
-        limit = MAX_BLOB_BYTES if request.method == "POST" and request.path.endswith("/files") else MAX_BODY_BYTES
+        # A revoked device never uploads: its body is read only as far as a JSON call's (enough to check the
+        # signature of its other calls), not up to the 25 MB of a file.
+        upload = request.method == "POST" and request.path.endswith("/files") and not device["revoked"]
+        limit = MAX_BLOB_BYTES if upload else MAX_BODY_BYTES
         too_big = _error(413, "too_big", f"Too big: files can be at most {MAX_FILE_BYTES // (1024 * 1024)} MB.")
         if request.content_length is not None and request.content_length > limit:
             return device, too_big, False

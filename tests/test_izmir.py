@@ -1495,6 +1495,12 @@ def test_requests_are_signed_both_ways(env, monkeypatch, capsys):
                 gone = await http.get("/v1/profiles")
                 assert gone.status_code == 401 and gone.json()["error"]["code"] == "unauthorized"
                 assert gone.json()["error"]["device"] == app.device_id
+                # A revoked device's upload is refused before a large body is read (so without a signature); a
+                # small one is read, its signature checked, and refused with the signed "revoked".
+                with pytest.raises(c.CryptoError, match="HTTP 413"):
+                    await app.upload("default", conv, b"x" * (300 * 1024))
+                small, _, _ = await app.upload("default", conv, b"x" * 100)
+                assert small.status_code == 401 and small.json()["error"]["device"] == app.device_id
         finally:
             await adapter.disconnect()
 
