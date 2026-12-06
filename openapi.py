@@ -66,7 +66,7 @@ ROUTES: tuple[Route, ...] = (
     Route("GET", "/v1/p/{profile}/files/{item_id}", "download", True, "Download an encrypted file", None, "binary",
           (404,)),
     Route("POST", "/v1/p/{profile}/files", "upload", True, "Upload an encrypted file", "binary", "FileResponse",
-          (400, 404, 409, 410, 413)),
+          (400, 404, 409, 410, 413, 429)),
     Route("POST", "/v1/p/{profile}/cards/{item_id}/answer", "answer_card", True,
           "Answer an approval or question card", "CardAnswer", "MessageResponse", (400, 403, 404, 409)),
 )

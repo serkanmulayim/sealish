@@ -27,6 +27,7 @@ from . import crypto
 
 PAIR_CODE_TTL_S = 300  # a pairing code (and its QR) is valid for 5 minutes
 PAIR_CODE_MAX_ATTEMPTS = 5  # wrong guesses allowed per code before it is burned
+UPLOAD_WAIT_S = 3600  # an upload whose conversation never got a message is deleted after an hour
 REVOKE_MIN_CHARS = 6  # `revoke` needs at least this many characters of a device id
 CODE_ALPHABET = "ABCDEFGHJKMNPQRSTVWXYZ23456789"  # no 0/O, 1/I/L, U: easy to read and type
 TITLE_LEN = 60  # conversation title = first characters of its first message
@@ -830,6 +831,10 @@ class Store:
             if self._db.execute("SELECT 1 FROM conversations WHERE id = ?", (conversation_id,)).fetchone() is None:
                 self._touch_conversation(conversation_id, title)
 
+    def has_conversation(self, conversation_id: str) -> bool:
+        """True if the conversation exists (it has at least one message)."""
+        return self._db.execute("SELECT 1 FROM conversations WHERE id = ?", (conversation_id,)).fetchone() is not None
+
     def is_deleted(self, conversation_id: str) -> bool:
         """True if the user deleted this conversation (replies still in flight are dropped)."""
         return self._db.execute("SELECT 1 FROM deleted WHERE conversation_id = ?",
@@ -865,6 +870,27 @@ class Store:
             self._db.execute("INSERT OR REPLACE INTO files (id, conversation_id, size, path) VALUES (?, ?, ?, ?)",
                              (file_id, conversation_id, len(blob), str(path)))
         return {"id": file_id, "size": len(blob)}
+
+    def sweep_uploads(self, max_age_s: float = UPLOAD_WAIT_S) -> int:
+        """Delete the files of conversations that do not exist and are older than ``max_age_s`` (an upload whose
+        message never came); returns the bytes of the ones that stay. A deleted conversation's files go with it,
+        but nothing else would ever delete these."""
+        rows = self._db.execute("SELECT f.id, f.size, f.path FROM files f LEFT JOIN conversations c "
+                                "ON c.id = f.conversation_id WHERE c.id IS NULL").fetchall()
+        now, waiting = time.time(), 0
+        for row in rows:
+            path = Path(row["path"])
+            try:
+                age = now - path.stat().st_mtime
+            except OSError:  # the file is gone: its row goes too
+                age = max_age_s + 1
+            if age <= max_age_s:
+                waiting += row["size"]
+                continue
+            with self._lock:
+                self._db.execute("DELETE FROM files WHERE id = ?", (row["id"],))
+            path.unlink(missing_ok=True)
+        return waiting
 
     def file(self, file_id: str) -> Optional[dict[str, Any]]:
         """A stored file's row, or None."""

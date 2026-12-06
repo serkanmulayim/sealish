@@ -51,6 +51,9 @@ MAX_BODY_BYTES = 256 * 1024  # request body limit for JSON calls
 MAX_FILE_BYTES = 25 * 1024 * 1024  # largest file an app may upload (plain size)
 # Largest encrypted upload: the plain limit plus IV and tag of every 64 KB chunk.
 MAX_BLOB_BYTES = MAX_FILE_BYTES + (MAX_FILE_BYTES // crypto.CHUNK_BYTES + 1) * (crypto.IV_BYTES + crypto.TAG_BYTES)
+# Most bytes of uploads that wait for the first message of their conversation. Such an upload belongs to no
+# conversation yet, so deleting a conversation never removes it; an hour later it is deleted.
+MAX_WAITING_UPLOAD_BYTES = 4 * MAX_BLOB_BYTES
 MAX_TEXT_CHARS = 100_000  # longest message an app may send
 PROFILE_NAME_MAX = 40  # longest profile name an app may set
 # Characters a profile name from an app may not have. The name is saved in the profile's .env, where Hermes reads
@@ -233,6 +236,10 @@ class ProfileApi:
         data = request[BODY_KEY]  # read whole (and size-checked) by the signature check
         if len(data) < crypto.IV_BYTES + crypto.TAG_BYTES:
             return _error(400, "empty", "The upload is not an encrypted file.")
+        if self.store.sweep_uploads() + len(data) > MAX_WAITING_UPLOAD_BYTES and not self.store.has_conversation(
+                conversation_id):
+            return _error(429, "rate_limited", "Too many uploads wait for their message. Send the messages, or "
+                                               "try again in an hour.")
         row = self.store.put_blob(conversation_id, file_id, data)
         return web.json_response({"file": row})
 

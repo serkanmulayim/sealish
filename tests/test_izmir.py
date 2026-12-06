@@ -107,6 +107,51 @@ async def _paired(http, adapter, text: str, name: str = "device") -> App:
     return app
 
 
+def test_uploads_without_a_message_are_limited_and_deleted(env, monkeypatch, capsys):
+    """An upload for a conversation that never gets a message is deleted after an hour, and such uploads are
+    limited in total; uploads into an existing conversation are not affected."""
+    registry, manager, tmp_path = env
+    adapter = _adapter(registry, monkeypatch, [])
+    package = type(adapter).__module__.rsplit(".", 1)[0]
+    server, store = sys.modules[package + ".server"], sys.modules[package + ".store"]
+    monkeypatch.setattr(server, "MAX_WAITING_UPLOAD_BYTES", 800)  # two sealed uploads of 300 bytes fit, not three
+    text = _pair_code(manager, capsys)
+
+    async def flow():
+        """Upload into conversations that do not exist, then into one that does."""
+        assert await adapter.connect()
+        try:
+            async with _client(adapter) as http:
+                app = await _paired(http, adapter, text)
+                profile = adapter._hub.profiles["default"].store
+                nowhere, real = uuid.uuid4().hex, uuid.uuid4().hex
+                r, first, _ = await app.upload("default", nowhere, b"x" * 300)
+                assert r.status_code == 200
+                r, second, _ = await app.upload("default", uuid.uuid4().hex, b"x" * 300)
+                assert r.status_code == 200
+                # The third would pass the limit for uploads that wait for a message.
+                r, _, _ = await app.upload("default", uuid.uuid4().hex, b"x" * 300)
+                assert r.status_code == 429 and r.json()["error"]["code"] == "rate_limited"
+                # A conversation that exists takes uploads all the same.
+                assert (await app.send("default", real, "hi")).status_code == 200
+                r, kept, _ = await app.upload("default", real, b"x" * 300)
+                assert r.status_code == 200
+                # An hour later the waiting uploads are deleted at the next upload; the conversation's file stays.
+                paths = {i: Path(profile.file(i)["path"]) for i in (first, second, kept)}
+                old = time.time() - store.UPLOAD_WAIT_S - 5
+                for path in paths.values():
+                    os.utime(path, (old, old))
+                r, fresh, _ = await app.upload("default", uuid.uuid4().hex, b"x" * 300)
+                assert r.status_code == 200
+                assert profile.file(first) is None and profile.file(second) is None
+                assert not paths[first].exists() and not paths[second].exists()
+                assert profile.file(kept) is not None and paths[kept].exists() and profile.file(fresh) is not None
+        finally:
+            await adapter.disconnect()
+
+    asyncio.run(flow())
+
+
 def test_revoke_names_exactly_one_device(env, monkeypatch, capsys):
     """`hermes izmir revoke` revokes one device, named by at least 6 characters of its id: an empty or short
     argument, a pattern character and an argument that fits two devices revoke nothing."""

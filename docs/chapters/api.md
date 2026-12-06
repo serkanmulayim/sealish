@@ -183,6 +183,7 @@ Errors: HTTP status plus `{"error": {"code", "message"}}`; `unauthorized` for a 
 |---|---|
 | Request body (JSON requests) | 256 KB |
 | File | 25 MB before encryption |
+| Uploads without a message | An upload for a conversation that does not exist yet waits for its message: at most 100 MB of them at a time (more get 429), each deleted after an hour |
 | Message text | 100,000 characters |
 | Long-poll wait | 600 s |
 | Pairing attempts | 10 per minute per server; a code dies after 5 wrong guesses |
