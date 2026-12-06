@@ -23,7 +23,7 @@ hermes izmir pair                              # QR for your app: one use, 5 min
 # day to day
 hermes izmir status                            # shared settings, this profile on/off, a live HTTPS self-check
 hermes izmir devices                           # paired phones, each with its mode (post-quantum or P-256)
-hermes izmir revoke <id>                       # lock a phone out now; also starts a new encryption key
+hermes izmir revoke <id>                       # lock one phone out now (its id, or its first 6+ characters); also starts a new encryption key
 hermes izmir passphrase [--remove]             # set, change or remove the pairing passphrase
 hermes izmir home [on|off] [--name <title>]    # the home chat for cron results and `hermes send` (section 4)
 hermes izmir voice [on|off]                    # let the app send voice messages (section 5)

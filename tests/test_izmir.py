@@ -107,6 +107,40 @@ async def _paired(http, adapter, text: str, name: str = "device") -> App:
     return app
 
 
+def test_revoke_names_exactly_one_device(env, monkeypatch, capsys):
+    """`hermes izmir revoke` revokes one device, named by at least 6 characters of its id: an empty or short
+    argument, a pattern character and an argument that fits two devices revoke nothing."""
+    registry, manager, tmp_path = env
+    adapter = _adapter(registry, monkeypatch, [])
+    store = sys.modules[type(adapter).__module__.rsplit(".", 1)[0] + ".store"]
+    devices = store.devices_store()
+    try:
+        for device_id in ("aaaaaa1111", "aaaaaa2222", "bbbbbb3333"):
+            devices._db.execute("INSERT INTO devices (id, name, created, agree_public, sign_public) "
+                                "VALUES (?, ?, 1, x'04', x'04')", (device_id, "phone " + device_id[-4:]))
+        keys = len(devices.keyring.ids()) + len(devices.keyring.retired())
+
+        def revoke(argument: str) -> str:
+            """Run the command; returns what it printed."""
+            capsys.readouterr()
+            _cli(manager, izmir_cmd="revoke", device_id=argument)
+            return capsys.readouterr().out
+
+        for argument in ("", "a", "aaaaa", "%", "______", "%%%%%%", "a_aaaa"):
+            out = revoke(argument)
+            assert "Revoked" not in out and ("at least the first 6 characters" in out or "No active device" in out)
+        out = revoke("aaaaaa")
+        assert "2 devices start with that" in out and "phone 1111" in out and "phone 2222" in out
+        assert len(devices.active_devices("")) == 3  # nothing was revoked so far, and no key was started
+        assert len(devices.keyring.ids()) + len(devices.keyring.retired()) == keys
+        assert "Revoked 1 device(s)" in revoke("aaaaaa1")
+        assert [d["id"] for d in devices.active_devices("")] and len(devices.active_devices("")) == 2
+        assert "No active device" in revoke("aaaaaa1111")  # already revoked
+        assert "Revoked 1 device(s)" in revoke("bbbbbb3333")
+    finally:
+        devices.close()
+
+
 def test_secret_files_are_private_from_the_start(env, monkeypatch, capsys):
     """Key files, settings, the passphrase file, the databases and uploads are created with mode 0600 (not
     created open and closed afterwards); a key file that became readable by others is set back."""

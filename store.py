@@ -27,6 +27,7 @@ from . import crypto
 
 PAIR_CODE_TTL_S = 300  # a pairing code (and its QR) is valid for 5 minutes
 PAIR_CODE_MAX_ATTEMPTS = 5  # wrong guesses allowed per code before it is burned
+REVOKE_MIN_CHARS = 6  # `revoke` needs at least this many characters of a device id
 CODE_ALPHABET = "ABCDEFGHJKMNPQRSTVWXYZ23456789"  # no 0/O, 1/I/L, U: easy to read and type
 TITLE_LEN = 60  # conversation title = first characters of its first message
 KEY_LOCK_FILE = "keys.lock"  # lock file for sealing and for retiring KEKs (deployment folder; see KeyUse)
@@ -455,16 +456,10 @@ class Store:
             self.keyring.rotate()  # a revoked device cannot read anything new, even if it gets the ciphertext
         return count
 
-    def revoke_device(self, device_id_prefix: str) -> int:
-        """Revoke devices whose id starts with the given prefix and start a new KEK; returns how many. A revoked
-        device's notification topic is forgotten: nothing is posted to it any more."""
-        with self._lock:
-            cur = self._db.execute("UPDATE devices SET revoked = 1 WHERE id LIKE ? AND revoked = 0",
-                                   (device_id_prefix + "%",))
-            self._db.execute("DELETE FROM notify_topics WHERE device_id IN (SELECT id FROM devices WHERE revoked = 1)")
-        if cur.rowcount:
-            self.keyring.rotate()  # the revoked device cannot read anything new, even if it gets the ciphertext
-        return cur.rowcount
+    def active_devices(self, device_id_prefix: str) -> list[dict[str, Any]]:
+        """The devices that are not revoked and whose id starts with the given characters (compared as plain
+        text: "%" and "_" mean themselves)."""
+        return [d for d in self.devices() if not d["revoked"] and d["id"].startswith(device_id_prefix)]
 
     # -- notification topics (one per phone that turned its notifications on) -----
 

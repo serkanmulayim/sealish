@@ -26,9 +26,9 @@ from typing import Callable, Optional
 
 from . import crypto, qr
 from .notifications import commands as notifications
-from .store import (DEFAULT_HOME_NAME, HOME_ENV, HOME_NAME_ENV, VOICE_ENV, PAIR_CODE_TTL_S, stt_ready, Store, clean_name,
-                    deployment_dir, devices_store, relock_all, load_passphrase, load_shared_config, profile_id,
-                    save_passphrase, save_shared_config)
+from .store import (DEFAULT_HOME_NAME, HOME_ENV, HOME_NAME_ENV, VOICE_ENV, PAIR_CODE_TTL_S, REVOKE_MIN_CHARS, Store,
+                    clean_name, deployment_dir, devices_store, load_passphrase, load_shared_config, profile_id,
+                    relock_all, save_passphrase, save_shared_config, stt_ready)
 
 DEFAULT_PORT = 8790  # same default as the adapter
 DEFAULT_HOST = "127.0.0.1"  # loopback only; a tunnel or proxy exposes it
@@ -95,7 +95,8 @@ def setup(parser: argparse.ArgumentParser) -> None:
     n.add_argument("--program", default=None, help="Path of the ntfy program, when it is not on PATH")
     sub.add_parser("devices", help="List paired devices")
     r = sub.add_parser("revoke", help="Revoke a paired device (also starts a new encryption key)")
-    r.add_argument("device_id", help="Device id or its first characters (see the devices command)")
+    r.add_argument("device_id", help="Device id, or at least its first 6 characters when they fit one device only "
+                                     "(see the devices command)")
     sub.add_parser("rotate-keys", help="Start a new encryption key and lock stored messages again with it")
     pg = sub.add_parser("purge", help="Delete Izmir's data for every profile: paired devices, keys, chats (asks "
                                       "twice; disable every profile first)")
@@ -909,10 +910,21 @@ def handle(args: argparse.Namespace) -> None:
             for line in ecc_only_warning(store):
                 print(line)
         elif args.izmir_cmd == "revoke":
-            count = store.revoke_device(args.device_id)
-            print(f"Revoked {count} device(s); a new encryption key was started." if count
-                  else "No active device with that id.")
-            if count:
+            # One device per call, named by enough of its id: an empty or short argument, or one that fits several
+            # devices, revokes nothing (it used to revoke every device it fitted).
+            wanted = str(args.device_id).strip()
+            found = store.active_devices(wanted) if len(wanted) >= REVOKE_MIN_CHARS else []
+            if len(wanted) < REVOKE_MIN_CHARS:
+                print(f"Give at least the first {REVOKE_MIN_CHARS} characters of the device id (see: {_cmd()} devices).")
+            elif not found:
+                print("No active device with that id.")
+            elif len(found) > 1:
+                print(f"{len(found)} devices start with that; give more characters of the id:")
+                for d in found:
+                    print(f"  {d['id'][:12]}  {clean_name(d['name'])}")
+            else:
+                store.revoke_devices([found[0]["id"]])
+                print("Revoked 1 device(s); a new encryption key was started.")
                 print(relock_report(store))
         elif args.izmir_cmd == "rotate-keys":
             store.keyring.rotate()
