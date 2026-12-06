@@ -22,6 +22,11 @@ app and Izmir.
 - **HTTP middleware can log what passes through.** Proxies, load balancers and debugging tools in front of a
   service often write request and response bodies to their logs in plain text. With end-to-end encryption,
   those logs hold only ciphertext.
+- **RSA and elliptic-curve cryptography may be broken.** HTTPS certificates and key exchanges rest on RSA or
+  elliptic-curve cryptography (ECC). A large quantum computer would break both, and as AI gets more capable it
+  may find a way to break them sooner. HTTPS then protects nothing, also what was recorded before. Izmir's
+  end-to-end layer therefore adds post-quantum algorithms to pairing, key delivery and signatures
+  ([section 2.6](#26-an-attacker-who-can-break-elliptic-curve-cryptography)).
 
 With [Tailscale](tailscale.md), content is encrypted three times: Tailscale's own tunnel (WireGuard), HTTPS, and
 end-to-end encryption.
