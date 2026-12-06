@@ -71,8 +71,8 @@ Threats are grouped by where the attacker is. Each row: the threat, the protecti
 | A fake server | The QR carries Izmir's pairing key; only that server can read the pairing request | [Pairing](encryption-and-pairing-protocol.md#4-pairing) |
 | Guessing a code | 10 attempts a minute per server; a code ends after 5 wrong guesses, one use, or 5 minutes | [Limits](api.md#6-errors-and-limits) |
 | Gets a QR (a photo, a screen share) and pairs first | Optional passphrase, typed in the app and never sent; without it the QR cannot pair. A QR works once, for 5 minutes, and a new QR ends the earlier ones | [Passphrase](encryption-and-pairing-protocol.md#passphrase) |
-| Replaces Izmir's post-quantum keys while the app downloads them | The app compares them with the fingerprint in the QR and stops on a difference | [Post-quantum pairing](encryption-and-pairing-protocol.md#steps-in-post-quantum-mode) |
-| Forces a capable phone into the weaker mode | The phone's capability list is inside the sealed request and bound into the answer; Izmir refuses P-256 pairing from a phone that lists the post-quantum capabilities | [Capabilities](encryption-and-pairing-protocol.md#capabilities) |
+| Someone on the network path who can change the traffic (a proxy, or HTTPS broken) replaces Izmir's post-quantum keys while the app downloads them. Izmir's machine is not involved | The app compares them with the fingerprint in the QR and stops on a difference | [Post-quantum pairing](encryption-and-pairing-protocol.md#steps-in-post-quantum-mode) |
+| The same attacker makes a capable phone pair in the weaker mode (P-256 alone) | The phone's capability list is inside the sealed request and bound into the answer; Izmir refuses P-256 pairing from a phone that lists the post-quantum capabilities | [Capabilities](encryption-and-pairing-protocol.md#capabilities) |
 
 ### 2.3 Holding a phone or a copy of its data
 
@@ -86,15 +86,14 @@ Threats are grouped by where the attacker is. Each row: the threat, the protecti
 | Threat | Protection | Detail |
 |---|---|---|
 | A copy of the databases and files without `master.key` | Content is stored encrypted; KEKs are sealed with the master key; devices are stored as public keys only | [Keys](#3-keys) |
-| A copy of the whole folder, key files included | Only the file permissions (mode 0600) and the machine itself: the keys are in the folder. Hermes also keeps its own plain copy on the same machine | [Where it ends](#1-why-end-to-end-encryption) |
-| The key files, plus recorded traffic or an old copy of the data | Nothing: Izmir keeps every KEK it ever used, so such a copy can be decrypted, also for chats deleted since | [Key rotation](encryption-and-pairing-protocol.md#re-locking-stored-items) |
+| A copy of the whole folder, key files included | Only the file permissions (mode 0600) and the machine itself: the keys are in the folder, every KEK ever used among them, so the copy also opens recorded traffic and older copies of the data. Hermes also keeps its own plain copy on the same machine. This risk is accepted | [Where it ends](#1-why-end-to-end-encryption) |
 
 ### 2.5 On the API
 
 | Threat | Protection | Detail |
 |---|---|---|
 | A stranger calls the API | Everything except `health`, `pq-keys` and `pair` needs a paired device's signature | [API](api.md#2-endpoints) |
-| A stranger probes Izmir or floods pairing | With a passphrase, the unsigned requests answer only with the token derived from it | [Passphrase](encryption-and-pairing-protocol.md#passphrase) |
+| A stranger probes Izmir or floods pairing | With a passphrase, these three requests need a token derived from it (PBKDF2 with 600000 rounds, then HKDF), and at most 10 wrong tokens a minute are compared. The token is the same each time: it stops a stranger, not someone who can read the connection | [Passphrase](encryption-and-pairing-protocol.md#passphrase) |
 | A paired device reaches admin functions | It can chat, and change two of Izmir's own settings of a profile: its name in apps, and whether apps are served (never the last profile; serving it again needs the Hermes machine). No Hermes config, approval or shell endpoints | [API](api.md#2-endpoints) |
 
 ### 2.6 An attacker who can break elliptic-curve cryptography
@@ -112,6 +111,16 @@ break both. Nothing has to be turned on.
 | Opens a recorded pairing or key delivery later, which gives the KEKs and so the content | Every key also depends on an ML-KEM-1024 secret |
 | Forges a request of the phone, or a response of Izmir | Each also carries an ML-DSA-87 signature, and both are checked |
 | Pushes the phone down to ECC only at pairing | Its capability list is inside the sealed request and bound into the answer ([capabilities](encryption-and-pairing-protocol.md#capabilities)) |
+
+**What a passphrase adds.** The [passphrase](encryption-and-pairing-protocol.md#passphrase) key (PBKDF2, 600000
+rounds) is mixed into the keys that seal the pairing request and the pairing answer, in both modes. These boxes
+carry the phone's public keys and the KEKs. Whoever breaks the key agreement therefore still cannot open a
+recorded pairing: that also needs the passphrase and its salt, and the salt is only in the QR.
+
+**If the post-quantum algorithms are broken too.** Not covered. A pairing made with a passphrase stays closed
+as described above, because PBKDF2, HKDF and AES-256-GCM are not public-key cryptography. A later protocol
+version can add a mode with new algorithms next to the two
+[modes](encryption-and-pairing-protocol.md#the-two-modes); phones then pair again.
 
 **The weak link: an ECC-only phone.** A phone below Android 17 or iOS 26, or an older app version, pairs with
 P-256 alone. All paired phones share the same KEKs, so one such phone leaves **every** chat open to this
