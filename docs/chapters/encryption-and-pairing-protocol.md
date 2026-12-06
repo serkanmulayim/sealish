@@ -501,6 +501,7 @@ master key, and is not sent to any device.
   of the history ([starting on a new device](api.md#4-sync)).
 - One pairing covers every profile Izmir serves.
 - `hermes izmir devices` lists them; `hermes izmir revoke <id>` locks one out at once and starts a
-  [key rotation](#7-key-rotation), which also re-locks the stored items.
+  [key rotation](#7-key-rotation), which also re-locks the stored items. A `sync` of that device that is
+  waiting at that moment ends within seconds with the [refusal](#refusals).
 
 [← Docs index](../index.md)

@@ -1480,8 +1480,18 @@ def test_requests_are_signed_both_ways(env, monkeypatch, capsys):
                 r, file_id, key = await app.upload("default", conv, b"signed bytes")
                 assert r.status_code == 200
                 assert await app.download("default", file_id, key) == b"signed bytes"
-                # A revoked device gets a signed refusal that names it.
+                # A revoked device gets a signed refusal that names it. A sync that was already waiting ends
+                # within seconds with the same refusal, not after its full wait and not with events.
+                cursor = (await http.get("/v1/p/default/sync", params={"cursor": -1})).json()["cursor"]
+                waiting = asyncio.create_task(http.get("/v1/p/default/sync", params={"cursor": cursor, "wait": 60}))
+                await asyncio.sleep(0.3)
+                started = time.monotonic()
                 _cli(manager, izmir_cmd="revoke", device_id=app.device_id[:6])
+                ended = await asyncio.wait_for(waiting, timeout=10)
+                assert time.monotonic() - started < 8
+                assert ended.status_code == 401 and ended.json()["error"] == {
+                    "code": "unauthorized", "message": "This device was revoked; pair it again.",
+                    "device": app.device_id}
                 gone = await http.get("/v1/profiles")
                 assert gone.status_code == 401 and gone.json()["error"]["code"] == "unauthorized"
                 assert gone.json()["error"]["device"] == app.device_id

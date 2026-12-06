@@ -115,6 +115,7 @@ class ProfileApi:
         self.closed = False  # profile left the hub: wake and end long-polls
         self.boot = ""  # the hub's boot id, set when the hub serves this profile
         self.notifier: Optional[Notifier] = None  # the hub's notifications, set when the hub serves this profile
+        self.devices: Optional[Store] = None  # the hub's device store, set when the hub serves this profile
 
     def notify(self) -> None:
         """New events exist: wake every waiting sync call."""
@@ -139,6 +140,11 @@ class ProfileApi:
         ask this profile for news within the grace time). Nothing of the message is passed on."""
         if self.notifier is not None and not self.closed:
             self.notifier.unseen(self.profile)
+
+    def _revoked(self, device_id: str) -> bool:
+        """Whether the device was revoked since its request was accepted (read from the device store again)."""
+        device = self.devices.device(device_id) if self.devices is not None else None
+        return bool(device and device["revoked"])
 
     def summary(self) -> dict[str, Any]:
         """Row for GET /v1/profiles."""
@@ -288,6 +294,8 @@ class ProfileApi:
             return web.json_response({"events": [], "cursor": self.store.last_seq(), "more": False, "typing": [],
                                       "boot": self.boot})
         deadline = time.monotonic() + wait
+        device_id = request[DEVICE_KEY]["id"]
+        waited = False
         while True:
             self._changed.clear()
             events = self.store.events_after(cursor)
@@ -298,6 +306,12 @@ class ProfileApi:
                 await asyncio.wait_for(self._changed.wait(), timeout=min(remaining, SYNC_RECHECK_S))
             except asyncio.TimeoutError:
                 pass
+            waited = True
+            if self._revoked(device_id):
+                break
+        # A request that waited was checked up to 10 minutes ago: a device revoked meanwhile gets nothing.
+        if waited and self._revoked(device_id):
+            return _revoked_refusal(device_id)
         now = time.time()
         typing = [c for c, until in self._typing.items() if until > now]
         return web.json_response({"events": events, "cursor": events[-1]["seq"] if events else cursor,
@@ -415,6 +429,7 @@ class Hub:
         """Start serving a profile."""
         api.boot = self.boot
         api.notifier = self.notifier
+        api.devices = self.devices
         self.profiles[api.profile] = api
 
     def remove(self, api: ProfileApi) -> bool:
@@ -518,10 +533,7 @@ class Hub:
         if outdated:
             return device, outdated, True
         if device["revoked"]:
-            # Names the device: the app takes "revoked" only for itself, not a refusal made for another device.
-            return device, web.json_response({"error": {
-                "code": "unauthorized", "message": "This device was revoked; pair it again.",
-                "device": device["id"]}}, status=401), True
+            return device, _revoked_refusal(device["id"]), True
         now = time.time()
         if abs(now - int(timestamp)) > crypto.REQUEST_WINDOW_S:
             return device, web.json_response({"error": {"code": "bad_time", "message": "The phone's clock differs "
@@ -802,6 +814,13 @@ def _headers(response: web.Response) -> web.Response:
     response.headers["Cache-Control"] = "no-store"
     response.headers["X-Content-Type-Options"] = "nosniff"
     return response
+
+
+def _revoked_refusal(device_id: str) -> web.Response:
+    """The refusal for a revoked device. It names the device: the app takes "revoked" only for itself, not a
+    refusal made for another device."""
+    return web.json_response({"error": {"code": "unauthorized", "message": "This device was revoked; pair it again.",
+                                        "device": device_id}}, status=401)
 
 
 def _error(status: int, code: str, message: str) -> web.Response:
