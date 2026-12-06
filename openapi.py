@@ -134,7 +134,7 @@ SCHEMAS: dict[str, Any] = {
     "Profiles": _obj({"profiles": {"type": "array", "items": _ref("Profile")},
                       "notifications": {"type": "boolean", "description": "this Hermes has notifications through "
                                         "ntfy turned on (for every profile it serves)"}}, ["profiles"]),
-    "ProfileRename": _obj({"name": {**_STR, "description": "1-40 characters after trimming"}}),
+    "ProfileRename": _obj({"name": {**_STR, "description": "1-40 characters after trimming, none of $ ` \\ \" ' # ="}}),
     "ProfileResponse": _obj({"profile": _ref("Profile")}),
     "ProfileRemoved": _obj({"removed": {**_STR, "description": "the profile id"}}),
     "Commands": _obj({"commands": {"type": "array", "items": _obj(

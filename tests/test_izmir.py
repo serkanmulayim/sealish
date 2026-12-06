@@ -750,9 +750,13 @@ def test_renaming_and_removing_a_profile_from_the_app(env, monkeypatch, capsys, 
                 assert r.status_code == 200 and r.json() == {"profile": {"id": "work", "name": "Office", "voice": False}}
                 assert saved == [{"IZMIR_NAME": "Office"}]
                 assert await names(other) == ["Test Hermes", "Office"]  # the other phone sees it
-                for bad in ("", "   ", "x" * 41, "two\nlines", 7):
+                # Also refused: what Hermes's .env reading would take as a variable, a quote, a comment or an
+                # assignment (the name is saved there), e.g. a name that reads another setting of the profile.
+                for bad in ("", "   ", "x" * 41, "two\nlines", 7, "${HOME}", "$OPENAI_API_KEY", "a`b", "a\\b",
+                            'say "hi"', "it's", "a #b", "A=B"):
                     r = await http.patch("/v1/p/work", json={"name": bad})
-                    assert r.status_code == 400 and r.json()["error"]["code"] == "bad_name"
+                    assert r.status_code == 400 and r.json()["error"]["code"] == "bad_name", bad
+                assert "without any of $ `" in r.json()["error"]["message"]
                 assert (await app.rename_profile("nobody", "X")).status_code == 404
                 assert await names(app) == ["Test Hermes", "Office"] and len(saved) == 1
                 # Removing: gone for every device at once, saved for the next start, chats left in place.

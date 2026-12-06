@@ -2226,7 +2226,7 @@
         "properties": {
           "name": {
             "type": "string",
-            "description": "1-40 characters after trimming"
+            "description": "1-40 characters after trimming, none of $ ` \\ \" ' # ="
           }
         },
         "required": [

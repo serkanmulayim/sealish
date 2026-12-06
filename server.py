@@ -53,6 +53,9 @@ MAX_FILE_BYTES = 25 * 1024 * 1024  # largest file an app may upload (plain size)
 MAX_BLOB_BYTES = MAX_FILE_BYTES + (MAX_FILE_BYTES // crypto.CHUNK_BYTES + 1) * (crypto.IV_BYTES + crypto.TAG_BYTES)
 MAX_TEXT_CHARS = 100_000  # longest message an app may send
 PROFILE_NAME_MAX = 40  # longest profile name an app may set
+# Characters a profile name from an app may not have. The name is saved in the profile's .env, where Hermes reads
+# ${NAME} as a variable and these characters start a reference, a quote, a comment or an assignment.
+PROFILE_NAME_REFUSED = "$`\\\"'#="
 PAGE_DEFAULT, PAGE_MAX = 50, 200  # items per page for conversation and message lists
 MAX_WAIT_S = 600  # longest sync long-poll (apps in the background wait minutes, answered at once on news)
 TYPING_TTL_S = 8.0  # a typing signal is shown this long unless renewed
@@ -157,11 +160,14 @@ class ProfileApi:
         return web.json_response({"commands": self._commands()})
 
     async def rename_profile(self, request: web.Request) -> web.Response:
-        """Rename this profile for every device: {name} (1-40 characters after trimming). Saved as IZMIR_NAME."""
+        """Rename this profile for every device: {name} (1-40 characters after trimming, none of
+        ``PROFILE_NAME_REFUSED``). Saved as IZMIR_NAME."""
         name = (await _json(request)).get("name")
         name = name.strip() if isinstance(name, str) else ""
-        if not 1 <= len(name) <= PROFILE_NAME_MAX or not name.isprintable():
-            return _error(400, "bad_name", f"name must be 1-{PROFILE_NAME_MAX} characters.")
+        if (not 1 <= len(name) <= PROFILE_NAME_MAX or not name.isprintable()
+                or any(ch in PROFILE_NAME_REFUSED for ch in name)):
+            return _error(400, "bad_name", f"name must be 1-{PROFILE_NAME_MAX} characters, without any of "
+                                           f"{' '.join(PROFILE_NAME_REFUSED)}")
         if self._on_rename is None:
             return _error(404, "not_found", "This profile cannot be renamed here.")
         await self._on_rename(name)
