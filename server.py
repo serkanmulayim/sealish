@@ -61,6 +61,9 @@ MAX_WAIT_S = 600  # longest sync long-poll (apps in the background wait minutes,
 TYPING_TTL_S = 8.0  # a typing signal is shown this long unless renewed
 PAIR_LIMIT = (10, 60.0)  # at most 10 pairing attempts per 60 s, from anywhere
 ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")  # client-chosen message and conversation ids
+# A request nonce: base64url, 16-64 characters. No other character, so a nonce cannot carry the "|" that separates
+# the parts of the signed strings.
+NONCE_RE = re.compile(r"[A-Za-z0-9_-]{16,64}")
 
 def _plugin_version() -> str:
     """Izmir's version from plugin.yaml (shown to apps in /v1/health)."""
@@ -454,7 +457,7 @@ class Hub:
         h = request.headers
         device_id, timestamp, signature = h.get(DEVICE_HEADER, ""), h.get(TIME_HEADER, ""), h.get(SIGNATURE_HEADER, "")
         outdated = _error(426, *problem) if problem else None  # said instead of a signature refusal: more useful
-        if not (device_id and timestamp.isdigit() and 16 <= len(nonce) <= 64 and signature):
+        if not (device_id and timestamp.isdigit() and NONCE_RE.fullmatch(nonce) and signature):
             return None, outdated or _error(401, "unauthorized", "Calls must be signed by a paired device."), False
         device = self.devices.device(device_id)
         if device is None:

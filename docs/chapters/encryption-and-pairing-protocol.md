@@ -348,7 +348,7 @@ base64url) and adds four headers:
 |---|---|
 | `X-Izmir-Device` | the `device_id` from pairing |
 | `X-Izmir-Time` | Unix time in seconds |
-| `X-Izmir-Nonce` | 16 random bytes, base64url, never reused |
+| `X-Izmir-Nonce` | 16 random bytes, base64url, never reused. Izmir accepts 16-64 characters of `[A-Za-z0-9_-]` and nothing else |
 | `X-Izmir-Signature` | signature of `izmir/v1\|req\|<METHOD>\|<path?query as sent>\|<time>\|<nonce>\|<body hash>` |
 
 The response to a request with a valid signature carries `X-Izmir-Signature`: Izmir's pairing key signs

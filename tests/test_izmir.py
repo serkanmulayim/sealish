@@ -1247,6 +1247,13 @@ def test_requests_are_signed_both_ways(env, monkeypatch, capsys):
                         signed_health = path == "/v1/health" and "X-Izmir-Device" in extra
                         assert r.status_code in ((401, 426) if path != "/v1/health" or signed_health else (200,))
                         assert "X-Izmir-Signature" not in r.headers and "X-Izmir-Signature-PQ" not in r.headers
+                # A nonce is base64url, 16-64 characters: one with the separator of the signed strings, a short
+                # one and a long one are refused although the device's signature over them is valid.
+                for odd in ("a|200|" + "A" * 20, "A" * 15, "A" * 65, "A" * 20 + "+/"):
+                    h = headers("GET", "/v1/profiles", nonce=odd)
+                    r = await raw.get("/v1/profiles", headers=h)
+                    assert r.status_code == 401 and r.json()["error"]["code"] == "unauthorized", odd
+                    assert "X-Izmir-Signature" not in r.headers
                 # A paired phone with a refused protocol number: the refusal is signed, its signature was valid.
                 h = {**headers("GET", "/v1/profiles"), "X-Izmir-Protocol": "0"}
                 old = await raw.get("/v1/profiles", headers=h)
