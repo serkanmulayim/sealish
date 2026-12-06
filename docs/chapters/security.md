@@ -168,8 +168,13 @@ Added for [post-quantum mode](encryption-and-pairing-protocol.md#the-two-modes) 
 |---|---|---|
 | Izmir's ML-KEM-1024 key | Izmir (`server_mlkem.key`) (mode 0600, created on first use); a fingerprint of both public keys in each QR | Second secret of pairing |
 | Izmir's ML-DSA-87 key | Izmir (`server_mldsa.key`) (mode 0600, created on first use) | Second signature on responses to post-quantum devices |
-| Device ML-KEM-1024 key | iOS: Secure Enclave. Android: in the app's data, encrypted by a hardware-held AES key (Android has no ML-KEM) | Second secret of every KEK delivery |
-| Device ML-DSA-87 key | iOS: Secure Enclave. Android: the Keystore where its hardware supports ML-DSA, otherwise stored like the ML-KEM key (the app's Settings says which) | Second signature on every request |
+| Device ML-KEM-1024 key | iOS: Secure Enclave. Android: a software key in the app's data, encrypted by a Keystore AES key (Android's Keystore has no ML-KEM) | Second secret of every KEK delivery |
+| Device ML-DSA-87 key | iOS: Secure Enclave. Android: the Keystore where its hardware supports ML-DSA, otherwise stored like the ML-KEM key | Second signature on every request |
+
+On Android the app asks for the StrongBox chip for its ML-DSA key and for the AES key, and uses the Keystore's
+default place when the phone has no such chip or the chip is too slow. The app's Settings, under the Hermes, says
+where each key is. A software key can be copied by malware that fully controls the phone: revoke the device and
+pair it again after such a suspicion.
 
 `hermes izmir rotate-keys` starts a new KEK and seals everything stored again with it
 ([key rotation](encryption-and-pairing-protocol.md#7-key-rotation)). Terms: [keys](encryption-and-pairing-protocol.md#2-keys).
