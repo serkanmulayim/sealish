@@ -29,7 +29,8 @@ app and Izmir.
   ([section 2.6](#26-an-attacker-who-can-break-elliptic-curve-cryptography)).
 
 With [Tailscale](tailscale.md), content is encrypted three times: Tailscale's own tunnel (WireGuard), HTTPS, and
-end-to-end encryption.
+end-to-end encryption. The first two rest on elliptic-curve cryptography; if it is broken, only the end-to-end
+layer protects content.
 
 **On the device.** Content reaches an app already encrypted. An app can keep it exactly as received and open it
 only for display, so its local copy is encrypted at rest without extra work, with the keys protected by the
@@ -94,12 +95,13 @@ Threats are grouped by where the attacker is. Each row: the threat, the protecti
 |---|---|---|
 | A stranger calls the API | Everything except `health`, `pq-keys` and `pair` needs a paired device's signature | [API](api.md#2-endpoints) |
 | A stranger probes Izmir or floods pairing | With a passphrase, these three requests need a token derived from it (PBKDF2 with 600000 rounds, then HKDF), and at most 10 wrong tokens a minute are compared. The token is the same each time: it stops a stranger, not someone who can read the connection | [Passphrase](encryption-and-pairing-protocol.md#passphrase) |
-| A paired device reaches admin functions | It can chat, and change two of Izmir's own settings of a profile: its name in apps, and whether apps are served (never the last profile; serving it again needs the Hermes machine). No Hermes config, approval or shell endpoints | [API](api.md#2-endpoints) |
+| A paired device does more than chat | Not limited by Izmir: a paired device has the owner's authority in Hermes. It sends Hermes's slash commands, among them the ones that change approvals or restart and update Hermes, and it answers the approval cards that its own requests raise. It also changes two of Izmir's settings of a profile: its name in apps, and whether apps are served (never the last profile; serving it again needs the Hermes machine). Pair only your own devices, and revoke a lost one. Hermes can limit slash commands per platform (`allow_admin_from`, `user_allowed_commands`); Izmir presents every device as the same user, so such a limit would apply to all devices together | [API](api.md#2-endpoints) |
 
 ### 2.6 An attacker who can break elliptic-curve cryptography
 
 **ECC** (elliptic-curve cryptography) is what P-256 key agreement and signatures are. A large quantum computer
-would break it. The attacker can read later what was recorded today, or forge live once such a machine exists.
+would break it, and a new method, for example one found with AI, could break it sooner. The attacker can read
+later what was recorded today, and forge live from the day the break exists.
 **PQC** (post-quantum cryptography) is built to resist that: here ML-KEM-1024 and ML-DSA-87.
 
 Izmir pairs every phone that supports PQC (Android 17 or newer, iOS 26 or newer) with P-256 **together with**
@@ -124,7 +126,8 @@ version can add a mode with new algorithms next to the two
 
 **The weak link: an ECC-only phone.** A phone below Android 17 or iOS 26, or an older app version, pairs with
 P-256 alone. All paired phones share the same KEKs, so one such phone leaves **every** chat open to this
-attacker, also the chats of the phones paired with PQC.
+attacker, also the chats of the phones paired with PQC. The attacker can also sign requests in that phone's
+name, with the authority of a [paired device](#25-on-the-api), and forge Izmir's answers to that phone.
 
 | To close it | How |
 |---|---|
@@ -138,7 +141,7 @@ What stays exposed to this attacker:
 | Not protected | Why |
 |---|---|
 | Content from the time an ECC-only phone was paired | Its KEKs travelled under P-256 alone. A rotation re-seals what is stored, but a recording made before stays readable |
-| Ids, sizes and timing | HTTPS uses a P-256 certificate. Content stays end-to-end encrypted |
+| What travels outside the envelopes: ids, sender, type, status, times and sizes of messages, profile and device names, the command list, the value of a tapped card button, the passphrase token | Only HTTPS hides these, and HTTPS uses a P-256 certificate. Content stays end-to-end encrypted |
 | A Hermes whose Python lacks the algorithms | No phone can pair, or with ECC-only phones allowed every phone pairs with P-256; `hermes izmir status` says why (update Hermes) |
 
 Content itself is AES-256-GCM in both modes; a quantum computer leaves AES-256 at about 128-bit strength

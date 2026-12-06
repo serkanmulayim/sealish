@@ -229,7 +229,13 @@ refuses the QR and asks for an update. A Hermes without the algorithms prints th
      `izmir/v1|pair|resp|<app epk>|<Izmir epk>`.
 3. **The app** computes `ee`, opens the box, unlocks the KEKs with its agreement key and discards `e`.
 
-Only the holder of the QR can build a request Izmir accepts, and only the Izmir named in the QR can read it.
+Only the holder of the QR can build a request Izmir accepts, because only the QR carries the one-time code
+(and, with a passphrase, the salt); `k` alone is not a secret. Only the Izmir named in the QR can read the
+request. Without a passphrase, anyone who reaches the port can use up the
+[pairing attempts](api.md#6-errors-and-limits) of a minute, which all phones share. Whoever also knows `k` (it
+can be computed from a signed answer seen on the path) can send sealed requests with wrong codes: 5 of them end
+the open code. A [passphrase](#passphrase) stops both for a caller without its token, not for someone who read
+the token on the path.
 `ee` uses two keys that are discarded after pairing, so a later leak of `server_key.pem` does not open recorded
 pairings.
 

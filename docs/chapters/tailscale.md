@@ -10,7 +10,9 @@
 
 [Tailscale](https://tailscale.com) puts the phone and the Hermes machine on one private network (a tailnet), so the
 phone reaches Izmir from anywhere, and only your tailnet can reach it. Content is then encrypted three times:
-Tailscale's tunnel, HTTPS, and Izmir's end-to-end encryption.
+Tailscale's tunnel, HTTPS, and Izmir's end-to-end encryption. The first two rest on elliptic-curve cryptography;
+against an attacker who can break it, only the third counts
+([security](security.md#26-an-attacker-who-can-break-elliptic-curve-cryptography)).
 
 1. Create a Tailscale account. Install the Tailscale app on the phone, sign in, and turn the VPN on.
 2. Install Tailscale where Hermes runs (inside the VM, if there is one), and sign in to the same account:
