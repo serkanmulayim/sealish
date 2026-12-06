@@ -125,9 +125,9 @@ Without the question: `hermes izmir setup --ecc-only-phones` or `--no-ecc-only-p
 ## 3. Pairing
 
 `hermes izmir pair` prints a QR and the same content as text (`izmir1.…`). Scan it in the app, or paste the text.
-One QR covers every served profile; it works once, for 5 minutes. Each phone pairs with its own QR and can be
-revoked on its own. With a pairing passphrase, type it in the app too; longer is stronger (four or more random
-words). The same QR pairs phones on every system, each in the best mode it supports
+One QR covers every served profile; it works once, for 5 minutes, and a new QR ends the earlier ones. Each phone
+pairs with its own QR and can be revoked on its own. With a pairing passphrase, type it in the app too; longer is
+stronger (four or more random words). The same QR pairs phones on every system, each in the best mode it supports
 ([post-quantum](#post-quantum)). The handshake: [pairing](encryption-and-pairing-protocol.md#4-pairing).
 
 ## 4. Home chat

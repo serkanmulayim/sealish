@@ -185,7 +185,7 @@ text is pasted into it. The content is `izmir1.` + base64url of these bytes:
 |---|---|
 | 1 | length *n* of the address (the only field whose size varies) |
 | *n* | `a`: address for apps (`host:port`, UTF-8; empty = the app asks) |
-| 9 | `c`: one-time code `XXXX-XXXX` (5 minutes, single use) |
+| 9 | `c`: one-time code `XXXX-XXXX` (5 minutes, single use; a new code ends the earlier ones) |
 | 33 | `k`: Izmir's pairing **public** key, in compressed form |
 | 32 | `t`: SHA-256 of Izmir's TLS certificate (DER), which the app pins |
 | 0 or 1 | `f`: flags, present only when not 0. Bit 0: HTTPS proxy route; check the certificate against public CAs and the host of `a` instead of pinning `t`. Bit 1: pairing needs the passphrase. Bit 2: the fingerprint of Izmir's post-quantum keys follows. Any other bit: refuse the QR (it comes from a newer Izmir) |

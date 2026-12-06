@@ -299,6 +299,26 @@ def test_device_names_are_cleaned(env, monkeypatch, capsys):
     assert "old [2Jname" in listing and "\x1b" not in listing
 
 
+def test_a_new_pairing_code_ends_the_earlier_ones(env, monkeypatch, capsys):
+    """Only the newest pairing code works: a QR that someone else saw is worth nothing after the next `pair`."""
+    registry, manager, tmp_path = env
+    adapter = _adapter(registry, monkeypatch, [])
+    seen, newest = _pair_code(manager, capsys), _pair_code(manager, capsys)
+
+    async def flow():
+        assert await adapter.connect()
+        try:
+            async with httpx.AsyncClient(base_url=f"https://127.0.0.1:{adapter.port}", timeout=10, verify=False) as h:
+                c = _crypto(adapter)
+                r = await App(h, c).pair(seen, "someone else")
+                assert r.status_code == 403 and r.json()["error"]["code"] == "bad_code", r.text
+                assert (await App(h, c).pair(newest, "phone")).status_code == 200
+        finally:
+            await adapter.disconnect()
+
+    asyncio.run(flow())
+
+
 def test_ids_are_matched_whole(env):
     """A client-chosen id is 8-64 characters of [A-Za-z0-9_-] and nothing after them, also no line break."""
     _, manager, _ = env
@@ -2300,8 +2320,9 @@ def test_hermes_without_post_quantum_algorithms_works_as_before(env, monkeypatch
                 assert gone.status_code == 404 and gone.json()["error"]["code"] == "pq_unavailable"
                 # A phone that could do post-quantum and an older one both pair with P-256 and chat.
                 new, old = App(h1, crypto, caps=list(crypto.PQ_CAPS)), App(h2, crypto)
-                for app, code in ((new, text), (old, _pair_code(manager, capsys))):
-                    assert (await app.pair(code, "phone")).status_code == 200 and not app.pq
+                for app, code in ((new, lambda: text), (old, lambda: _pair_code(manager, capsys))):
+                    # The second code is made after the first is used: a new code ends the earlier ones.
+                    assert (await app.pair(code(), "phone")).status_code == 200 and not app.pq
                     assert (await app.send("default", uuid.uuid4().hex, "hi")).status_code == 200
                 # A post-quantum request (made from an older code that still had the fingerprint) is refused.
                 r = await App(h3, crypto, caps=list(crypto.PQ_CAPS)).pair(capable_text, "phone")

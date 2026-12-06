@@ -190,7 +190,7 @@ Errors: HTTP status plus `{"error": {"code", "message"}}`; `unauthorized` for a 
 | Long-poll wait | 600 s |
 | Pairing attempts | 10 per minute per server; a code dies after 5 wrong guesses |
 | Wrong passphrase tokens | 10 per minute per server; more get 429 (the right token is never limited) |
-| Pairing code | 8 characters from 30 (≈ 39 bits), 5 minutes, single use |
+| Pairing code | 8 characters from 30 (≈ 39 bits), 5 minutes, single use; a new code ends the earlier ones |
 | Signed request time | within 5 minutes of Izmir's clock |
 
 [← Docs index](../index.md)

@@ -364,10 +364,11 @@ class Store:
     # -- pairing and devices -----------------------------------------------------
 
     def new_pair_code(self) -> str:
-        """Create a single-use pairing code (XXXX-XXXX, about 39 bits) and store only its hash."""
+        """Create a single-use pairing code (XXXX-XXXX, about 39 bits) and store only its hash; it ends every
+        earlier code, so a QR that someone else saw stops working when a new one is shown."""
         raw = "".join(secrets.choice(CODE_ALPHABET) for _ in range(8))
         with self._lock:
-            self._db.execute("DELETE FROM pair_codes WHERE expires < ?", (time.time(),))
+            self._db.execute("DELETE FROM pair_codes")
             self._db.execute("INSERT INTO pair_codes (code_hash, expires) VALUES (?, ?)",
                              (sha256_hex(raw), time.time() + PAIR_CODE_TTL_S))
         return f"{raw[:4]}-{raw[4:]}"

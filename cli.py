@@ -385,7 +385,8 @@ def print_pair_code(store: Store) -> str:
     print()
     print(qr.terminal(text))
     print(f"  Scan this in your Izmir app, or paste the text:\n\n  {text}\n")
-    print(f"  Valid for {PAIR_CODE_TTL_S // 60} minutes, single use. Pairs with every Izmir profile of this Hermes.")
+    print(f"  Valid for {PAIR_CODE_TTL_S // 60} minutes, single use; earlier codes no longer work. Pairs with every "
+          "Izmir profile of this Hermes.")
     if passphrase:
         print("  The app asks for the pairing passphrase.")
     if not allowed:

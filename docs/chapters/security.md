@@ -70,7 +70,7 @@ Threats are grouped by where the attacker is. Each row: the threat, the protecti
 |---|---|---|
 | A fake server | The QR carries Izmir's pairing key; only that server can read the pairing request | [Pairing](encryption-and-pairing-protocol.md#4-pairing) |
 | Guessing a code | 10 attempts a minute per server; a code ends after 5 wrong guesses, one use, or 5 minutes | [Limits](api.md#6-errors-and-limits) |
-| Gets a QR (a photo, a screen share) and pairs first | Optional passphrase, typed in the app and never sent; without it the QR cannot pair | [Passphrase](encryption-and-pairing-protocol.md#passphrase) |
+| Gets a QR (a photo, a screen share) and pairs first | Optional passphrase, typed in the app and never sent; without it the QR cannot pair. A QR works once, for 5 minutes, and a new QR ends the earlier ones | [Passphrase](encryption-and-pairing-protocol.md#passphrase) |
 | Replaces Izmir's post-quantum keys while the app downloads them | The app compares them with the fingerprint in the QR and stops on a difference | [Post-quantum pairing](encryption-and-pairing-protocol.md#steps-in-post-quantum-mode) |
 | Forces a capable phone into the weaker mode | The phone's capability list is inside the sealed request and bound into the answer; Izmir refuses P-256 pairing from a phone that lists the post-quantum capabilities | [Capabilities](encryption-and-pairing-protocol.md#capabilities) |
 
