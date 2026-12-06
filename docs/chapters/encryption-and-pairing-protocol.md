@@ -514,5 +514,6 @@ master key, and is not sent to any device.
   `DELETE /v1/device`, signed with the old keys, before it deletes them. The effect is that of
   `hermes izmir revoke`; the request can name no other device. When Izmir cannot be reached at that moment, the
   old entry stays until it is revoked on the Hermes machine.
+- An app that forgets a Hermes ("Forget this Hermes") revokes its entry the same way before it deletes its keys.
 
 [← Docs index](../index.md)
