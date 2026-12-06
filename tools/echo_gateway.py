@@ -33,6 +33,9 @@ def main() -> None:
     parser.add_argument("--notifications", default="", metavar="URL",
                         help="turn the ntfy notifications on with this address for phones (https://<name>.ts.net:8443) "
                              "and no ntfy program: phones get their topic, nothing is ever posted")
+    parser.add_argument("--ecc-only-phones", action="store_true",
+                        help="allow phones that pair with P-256 only, as `hermes izmir setup --ecc-only-phones` "
+                             "(refused by default; test runs pair such a phone too)")
     args = parser.parse_args()
 
     home = Path(args.home or tempfile.mkdtemp(prefix="izmir-echo-"))
@@ -59,6 +62,13 @@ def main() -> None:
     manager = get_plugin_manager()
     adapter = platform_registry.get("izmir").adapter_factory(
         PlatformConfig(enabled=True, extra={"host": args.host, "port": str(args.port)}))
+
+    # Izmir's store module, whatever name the loader gave the package.
+    store = next(m for m in list(sys.modules.values()) if hasattr(m, "devices_store") and hasattr(m, "Store"))
+    if args.ecc_only_phones:
+        shared = store.load_shared_config() or {}
+        store.save_shared_config(shared.get("host", args.host), int(shared.get("port", args.port)),
+                                 allow_ecc_only_phones=True)
 
     if args.pair_limit:
         # Izmir's server module as the plugin loader named it: raise its limit on pairing attempts.
@@ -124,7 +134,18 @@ def main() -> None:
         if not await adapter.connect():
             sys.exit(f"could not listen on {args.host}:{args.port}")
         print(f"Echo Hermes (Izmir) on https://{args.host}:{adapter.port}  home={home}", flush=True)
-        manager._cli_commands["izmir"]["handler_fn"](type("Args", (), {"izmir_cmd": "pair"})())
+        # A new pairing code ends the earlier ones. A test run made its codes before a restart of this gateway,
+        # so the open codes are put back after this start's own code.
+        codes = store.devices_store()
+        try:
+            open_codes = [tuple(r) for r in codes._db.execute("SELECT code_hash, expires, attempts FROM pair_codes")]
+            manager._cli_commands["izmir"]["handler_fn"](type("Args", (), {"izmir_cmd": "pair"})())
+            with codes._lock:
+                codes._db.executemany("INSERT OR IGNORE INTO pair_codes (code_hash, expires, attempts) "
+                                      "VALUES (?, ?, ?)", open_codes)
+                codes._db.commit()
+        finally:
+            codes.close()
         sys.stdout.flush()
         try:
             await asyncio.Event().wait()
