@@ -5,7 +5,7 @@ version: 0.1.0
 description: >
   Serves chat apps that speak the Izmir protocol directly from the Hermes gateway:
   installed once and shared by every profile that enables it, one listener, chat-only
-  HTTP API, end-to-end encrypted messages and files, pairing by QR code, sync, delivery
+  HTTP API, messages and files encrypted between the app and Izmir, pairing by QR code, sync, delivery
   status, typing, approval and question cards, per-reply statistics. No backend.
   Enable a profile with `hermes izmir setup <profile>`, pair with `hermes izmir pair`.
 author: Serkan Mulayim

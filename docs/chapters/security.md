@@ -2,14 +2,14 @@
 
 # Security
 
-- [1. Why end-to-end encryption](#1-why-end-to-end-encryption)
+- [1. Why a second encryption layer](#1-why-a-second-encryption-layer)
 - [2. What is protected](#2-what-is-protected)
 - [3. Keys](#3-keys)
 - [4. Out of scope](#4-out-of-scope)
 
-## 1. Why end-to-end encryption
+## 1. Why a second encryption layer
 
-Every request travels over HTTPS, and the content inside it is encrypted a second time, end to end, between the
+Every request travels over HTTPS, and the content inside it is encrypted a second time, between the
 app and Izmir.
 
 - **Attacks are very cheap, and getting cheaper.** AI tools make it faster to find and exploit weaknesses in
@@ -17,28 +17,29 @@ app and Izmir.
   conversations.
 - **HTTPS can end before Izmir.** Services that put Hermes on the internet, such as Cloudflare Tunnel or other
   reverse proxies ([HTTPS proxy route](setup.md#2-setup)), terminate TLS on their own servers and read
-  the traffic there. With end-to-end encryption, what they see is ciphertext: messages, chat names and files stay
+  the traffic there. With the second layer, what they see is ciphertext: messages, chat names and files stay
   readable only to your app and your Izmir, whichever route connects them.
 - **HTTP middleware can log what passes through.** Proxies, load balancers and debugging tools in front of a
-  service often write request and response bodies to their logs in plain text. With end-to-end encryption,
+  service often write request and response bodies to their logs in plain text. With the second layer,
   those logs hold only ciphertext.
 - **RSA and elliptic-curve cryptography may be broken.** HTTPS certificates and key exchanges rest on RSA or
   elliptic-curve cryptography (ECC). A large quantum computer would break both, and as AI gets more capable it
   may find a way to break them sooner. HTTPS then protects nothing, also what was recorded before. Izmir's
-  end-to-end layer therefore adds post-quantum algorithms to pairing, key delivery and signatures
+  second layer therefore adds post-quantum algorithms to pairing, key delivery and signatures
   ([section 2.6](#26-an-attacker-who-can-break-elliptic-curve-cryptography)).
 
 With [Tailscale](tailscale.md), content is encrypted three times: Tailscale's own tunnel (WireGuard), HTTPS, and
-end-to-end encryption. The first two rest on elliptic-curve cryptography; if it is broken, only the end-to-end
+Izmir's own layer. The first two rest on elliptic-curve cryptography; if it is broken, only Izmir's own
 layer protects content.
 
 **On the device.** Content reaches an app already encrypted. An app can keep it exactly as received and open it
 only for display, so its local copy is encrypted at rest without extra work, with the keys protected by the
 device's key store.
 
-**Where it ends.** End-to-end encryption protects data between the app and Izmir. Izmir stores messages and files
-encrypted, exactly as apps receive them, so it can deliver them to any paired device without encrypting them again;
-its keys are on the same machine. Hermes itself works with plain content and keeps its own session history, media
+**Where it ends.** The second layer protects data between the app and Izmir: Izmir decrypts the content and
+passes it to Hermes and to the model provider. Izmir
+stores messages and files encrypted, exactly as apps receive them, so it can deliver them to any paired device
+without encrypting them again; its keys are on the same machine. Hermes itself works with plain content and keeps its own session history, media
 cache and logs, so data at rest on the Hermes machine is protected only as well as that machine is.
 
 ## 2. What is protected
@@ -59,7 +60,7 @@ Threats are grouped by where the attacker is. Each row: the threat, the protecti
 
 | Threat | Protection | Detail |
 |---|---|---|
-| Reads chats where HTTPS ends or is broken, or in a log | Bodies, titles and files are end-to-end encrypted (AES-256-GCM) | [Encryption](encryption-and-pairing-protocol.md#3-encryption) |
+| Reads chats where HTTPS ends or is broken, or in a log | Bodies, titles and files are encrypted between the app and Izmir (AES-256-GCM) | [Encryption](encryption-and-pairing-protocol.md#3-encryption) |
 | Changes, moves or replays a message | Each blob is bound to its conversation, message, sender and type (AAD); a changed or moved blob does not decrypt | [Encryption](encryption-and-pairing-protocol.md#3-encryption) |
 | Reads ids, sizes or timing | HTTPS; the app trusts only Izmir's certificate (fingerprint in the QR). On the HTTPS proxy route the proxy sees these, not content | [Overview](encryption-and-pairing-protocol.md#1-overview) |
 | Forges, changes or replays a request (e.g. an approval answer) | Every request is signed by the device; Izmir refuses unknown, changed, stale (±5 min) and repeated ones. No secret travels | [Signed requests](encryption-and-pairing-protocol.md#6-signed-requests-and-responses) |
@@ -79,15 +80,16 @@ Threats are grouped by where the attacker is. Each row: the threat, the protecti
 
 | Threat | Protection | Detail |
 |---|---|---|
-| A copy of the app's data | Device keys stay in the phone's hardware key store, so a copy cannot sign requests or unlock new KEKs | [Keys](#3-keys) |
-| A lost phone | `hermes izmir revoke <id>` locks it out at once and starts a new KEK; everything stored is sealed again with it, and the KEK the phone holds is no longer handed out. What the phone already received stays readable on it | [Key rotation](encryption-and-pairing-protocol.md#7-key-rotation) |
+| A copy of the app's data, without the phone | The device keys are in the phone's key store, or saved encrypted by a key that stays in it; the saved KEKs likewise. A copy cannot sign requests, unlock new KEKs or open the chats kept on the phone | [On the phone](encryption-and-pairing-protocol.md#keys-on-the-phone) |
+| Malware that fully controls the unlocked phone | It can use the keys while it runs there. On Android it can also copy the software keys. `hermes izmir revoke <id>` stops its entry; `hermes izmir rotate-keys --relock` then takes the KEKs it holds out of use ([which one when](revoke-rotate-relock.md#2-which-one-when)) | [On the phone](encryption-and-pairing-protocol.md#keys-on-the-phone) |
+| A lost phone | `hermes izmir revoke <id>` locks it out at once. `hermes izmir rotate-keys --relock` then seals everything stored and everything new with a KEK the phone never gets, and deletes the KEKs it holds. What the phone already received stays readable on it | [Revoke, rotate, relock](revoke-rotate-relock.md#2-which-one-when) |
 
 ### 2.4 Holding a copy of Izmir's folder
 
 | Threat | Protection | Detail |
 |---|---|---|
 | A copy of the databases and files without `master.key` | Content is stored encrypted; KEKs are sealed with the master key; devices are stored as public keys only | [Keys](#3-keys) |
-| A copy of the whole folder, key files included | Only the file permissions (mode 0600) and the machine itself: the keys are in the folder, every KEK ever used among them, so the copy also opens recorded traffic and older copies of the data. Hermes also keeps its own plain copy on the same machine. This risk is accepted | [Where it ends](#1-why-end-to-end-encryption) |
+| A copy of the whole folder, key files included | Only the file permissions (mode 0600) and the machine itself: the keys are in the folder, every KEK ever used among them, so the copy also opens recorded traffic and older copies of the data. Hermes also keeps its own plain copy on the same machine. This risk is accepted | [Where it ends](#1-why-a-second-encryption-layer) |
 
 ### 2.5 On the API
 
@@ -140,8 +142,8 @@ What stays exposed to this attacker:
 
 | Not protected | Why |
 |---|---|
-| Content from the time an ECC-only phone was paired | Its KEKs travelled under P-256 alone. A rotation re-seals what is stored, but a recording made before stays readable |
-| What travels outside the envelopes: ids, sender, type, status, times and sizes of messages, profile and device names, the command list, the value of a tapped card button, the passphrase token | Only HTTPS hides these, and HTTPS uses a P-256 certificate. Content stays end-to-end encrypted |
+| Content from the time an ECC-only phone was paired | Its KEKs travelled under P-256 alone. `hermes izmir rotate-keys --relock` re-seals what is stored, but a recording made before stays readable |
+| What travels outside the envelopes: ids, sender, type, status, times and sizes of messages, profile and device names, the command list, the value of a tapped card button, the passphrase token | Only HTTPS hides these, and HTTPS uses a P-256 certificate. Content stays encrypted between the app and Izmir |
 | A Hermes whose Python lacks the algorithms | No phone can pair, or with ECC-only phones allowed every phone pairs with P-256; `hermes izmir status` says why (update Hermes) |
 
 Content itself is AES-256-GCM in both modes; a quantum computer leaves AES-256 at about 128-bit strength
@@ -149,38 +151,23 @@ Content itself is AES-256-GCM in both modes; a quantum computer leaves AES-256 a
 
 ## 3. Keys
 
-Keys of every deployment. "Izmir" as the place means a file in Izmir's data folder (`plugin-data/izmir`) on the
-machine that runs Hermes:
+Every key, its type, who holds it and what it does is in one place:
+[keys](encryption-and-pairing-protocol.md#2-keys), with [where a phone keeps its keys](encryption-and-pairing-protocol.md#keys-on-the-phone).
 
-| Key | Where | Purpose |
-|---|---|---|
-| Master key | Izmir (`master.key`) | Seals the KEKs in `deployment.db` |
-| Pairing key (P-256) | Izmir (`server_key.pem`); public half in each QR | Authenticates Izmir during pairing; signs every response |
-| TLS certificate | Izmir (`tls.pem`); its fingerprint in each QR | HTTPS for every request (on the proxy route, from the proxy to Izmir) |
-| Device keys (P-256) | The app's hardware key store; Izmir keeps the public halves | Agreement key: receives KEKs. Signing key: signs every request |
-| Passphrase key | Izmir (`passphrase.json`: only the salt and the derived key) | Mixed into the pairing keys, when a passphrase is set |
-| KEKs | Izmir (sealed) and every paired app | Wrap the per-message DEKs |
-| DEK / file key | Inside each envelope / message | Encrypts one message, title or file |
+On the machine that runs Hermes the keys are these files in Izmir's data folder (`plugin-data/izmir`). Each is
+created on first use and readable by its owner only (mode 0600):
 
-Added for [post-quantum mode](encryption-and-pairing-protocol.md#the-two-modes) (on every Hermes whose Python has the algorithms):
+| File | Holds |
+|---|---|
+| `master.key` | The master key |
+| `server_key.pem` | The pairing key (P-256) |
+| `server_mlkem.key`, `server_mldsa.key` | Izmir's ML-KEM-1024 and ML-DSA-87 keys |
+| `tls.pem` | The TLS certificate and its key |
+| `passphrase.json` | The salt and the passphrase key (not the passphrase) |
+| `deployment.db` | The KEKs, sealed with the master key; the public keys of the paired devices |
 
-| Key | Where | Purpose |
-|---|---|---|
-| Izmir's ML-KEM-1024 key | Izmir (`server_mlkem.key`) (mode 0600, created on first use); a fingerprint of both public keys in each QR | Second secret of pairing |
-| Izmir's ML-DSA-87 key | Izmir (`server_mldsa.key`) (mode 0600, created on first use) | Second signature on responses to post-quantum devices |
-| Device ML-KEM-1024 key | iOS: Secure Enclave. Android: a software key in the app's data, encrypted by a Keystore AES key (Android's Keystore has no ML-KEM) | Second secret of every KEK delivery |
-| Device ML-DSA-87 key | iOS: Secure Enclave. Android: the Keystore where its hardware supports ML-DSA, otherwise stored like the ML-KEM key | Second signature on every request |
-
-On iOS 26 the app saves the KEKs encrypted under a key that opens only with a secret from the Secure Enclave's
-ML-KEM key, so a copy of the phone's Keychain does not give them. On older iOS that key is a Keychain item.
-
-On Android the app asks for the StrongBox chip for its ML-DSA key and for the AES key, and uses the Keystore's
-default place when the phone has no such chip or the chip is too slow. The app's Settings, under the Hermes, says
-where each key is. A software key can be copied by malware that fully controls the phone: revoke the device and
-pair it again after such a suspicion.
-
-`hermes izmir rotate-keys` starts a new KEK and seals everything stored again with it
-([key rotation](encryption-and-pairing-protocol.md#7-key-rotation)). Terms: [keys](encryption-and-pairing-protocol.md#2-keys).
+`hermes izmir rotate-keys` starts a new KEK for what comes after; with `--relock` it also seals everything
+stored again and deletes the older KEKs ([revoke, rotate, relock](revoke-rotate-relock.md)).
 
 ## 4. Out of scope
 
@@ -193,5 +180,10 @@ Izmir protects content between your app and Hermes. It does not cover what happe
 | What Hermes's tools may do (commands, files, network) | Izmir runs inside the Hermes gateway with the same rights and adds no isolation | Hermes: its terminal environment and approvals |
 | How the software reaches you | `hermes plugins install` and `update` take the newest commit of Izmir's repository over HTTPS; the repository has no tagged or signed release. The apps' stores and downloads rest on RSA or elliptic-curve signatures as well. An attacker who can break these could deliver changed code | You: where you install from |
 | Data at rest on the Hermes machine | Hermes keeps its own plain session history, media cache and logs there | The machine's own protection |
+
+**Run Hermes in its own virtual machine.** Izmir does not limit what the agent does, and a paired device has
+the owner's authority in Hermes ([on the API](#25-on-the-api)). In a VM, whatever goes wrong there (a mistaken
+command, a hostile answer of a model, a stolen phone) stays away from the host. A VM is a stronger limit than a
+container, which shares the host's kernel.
 
 [← Docs index](../index.md)

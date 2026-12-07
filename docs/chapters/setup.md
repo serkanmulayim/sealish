@@ -23,12 +23,13 @@ hermes izmir pair                              # QR for your app: one use, 5 min
 # day to day
 hermes izmir status                            # shared settings, this profile on/off, a live HTTPS self-check
 hermes izmir devices                           # paired phones, each with its mode (post-quantum or P-256)
-hermes izmir revoke <id>                       # lock one phone out now (its id, or its first 6+ characters); also starts a new encryption key
+hermes izmir revoke <id>                       # lock one phone out now (its id, or its first 6+ characters); no key changes
 hermes izmir passphrase [--remove]             # set, change or remove the pairing passphrase
 hermes izmir home [on|off] [--name <title>]    # the home chat for cron results and `hermes send` (section 4)
 hermes izmir voice [on|off]                    # let the app send voice messages (section 5)
 hermes izmir ntfy [on|off|test]                # "You have messages" through ntfy, experimental (section 6)
-hermes izmir rotate-keys                       # new encryption key; stored messages are locked again with it
+hermes izmir rotate-keys                       # new encryption key for what comes after; stored messages keep theirs
+hermes izmir rotate-keys --relock              # also encrypt stored messages again and delete the older keys
 hermes izmir disable <profile>                 # stop serving one profile
 hermes -p <profile> izmir setup --name <name>  # rename a profile in apps (or long-press it in the app)
 hermes plugins update izmir                    # update for every profile, then: hermes gateway restart
@@ -69,7 +70,7 @@ whether to allow [ECC-only phones](#ecc-only-phones), an optional **pairing pass
 | **2. Directly** | all of this machine's networks | Izmir's own certificate (certificate pinning) |
 | **3. Through an HTTPS proxy** | this machine only (`127.0.0.1`) | the proxy's public certificate |
 
-With route 3, HTTPS ends at the proxy, but content stays end-to-end encrypted and every request and response stays
+With route 3, HTTPS ends at the proxy, but content stays encrypted between the app and Izmir, and every request and response stays
 signed, so the proxy cannot read or forge them. There is no certificate to deploy: the proxy provides it. Apps
 choose how to trust the server when they pair, so switching to or from route 3 means pairing again.
 
@@ -115,8 +116,8 @@ Without the question: `hermes izmir setup --ecc-only-phones` or `--no-ecc-only-p
 - "No" does not remove P-256 from pairing. A phone with PQC still pairs with P-256 **together with** ML-KEM-1024
   and ML-DSA-87; only phones that have P-256 alone are refused.
 - Answering "no" while ECC-only phones are paired: `setup` lists them, says that they will stop working and
-  asks. With yes it revokes all of them (one [key rotation](encryption-and-pairing-protocol.md#7-key-rotation)
-  follows); without it nothing changes. `--yes` answers the question. This also happens when the saved answer is
+  asks. With yes it revokes all of them and changes no key (it names the command for a
+  [relock](revoke-rotate-relock.md#2-which-one-when)); without it nothing changes. `--yes` answers the question. This also happens when the saved answer is
   already "no".
 - A Hermes whose Python lacks the algorithms cannot switch from "yes" to "no": no phone could pair then.
   `setup` says so. A new setup there starts with "no": `pair` makes no code and says how to allow such phones.
@@ -126,8 +127,8 @@ Without the question: `hermes izmir setup --ecc-only-phones` or `--no-ecc-only-p
 
 `hermes izmir pair` prints a QR and the same content as text (`izmir1.…`). Scan it in the app, or paste the text.
 One QR covers every served profile; it works once, for 5 minutes, and a new QR ends the earlier ones. Each phone
-pairs with its own QR and can be revoked on its own. With a pairing passphrase, type it in the app too; longer is
-stronger (four or more random words). The same QR pairs phones on every system, each in the best mode it supports
+pairs with its own QR and can be revoked on its own. With a pairing passphrase, type it in the app too. Make it
+complex and long: five or more random words, or a long mix of letters, digits and symbols. The same QR pairs phones on every system, each in the best mode it supports
 ([post-quantum](#post-quantum)). The handshake: [pairing](encryption-and-pairing-protocol.md#4-pairing).
 
 ## 4. Home chat
@@ -177,10 +178,11 @@ Izmir's data is in `plugin-data/izmir` of the main Hermes home (`deployment.db` 
 keys, and the key files) and of each profile (`chats.db` and `blobs`). Copy these folders to back up.
 
 - A `chats.db` from any earlier moment opens with the current `deployment.db` and key files, also after
-  `rotate-keys` or `revoke`: old keys are retired, never deleted
-  ([key rotation](encryption-and-pairing-protocol.md#re-locking-stored-items)).
+  `revoke` or `rotate-keys`.
+- After `rotate-keys --relock` a `chats.db` from before it no longer opens: the older keys are deleted
+  ([relock](revoke-rotate-relock.md#4-relock)).
 - The other way round does not work: a `deployment.db` older than a `chats.db` lacks the newer keys.
-- `hermes izmir status` shows how many retired keys are kept.
+- `hermes izmir status` shows how many keys are kept.
 
 ## 8. Removing Izmir
 

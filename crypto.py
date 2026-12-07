@@ -1,4 +1,4 @@
-"""Izmir's end-to-end encryption: AES-256-GCM envelopes, chunked files, the pairing handshake and the server keys.
+"""Izmir's encryption between the app and Izmir: AES-256-GCM envelopes, chunked files, the pairing handshake and the server keys.
 
 Every symmetric step is AES-256-GCM with a 12-byte random IV and a 16-byte tag; a sealed blob is
 ``IV | ciphertext | tag``. AAD strings bind each blob to its place (see docs/chapters/encryption-and-pairing-protocol.md#3-encryption) and
@@ -557,8 +557,8 @@ def write_private(path: Path, data: bytes) -> None:
 class Keyring:
     """The deployment's server keys: master key (file), static pairing key (file) and the KEKs (in the DB).
 
-    The master key wraps every KEK and every device key. The newest KEK encrypts new items; an older one is handed
-    out only while a stored item is still locked with it, then it is retired (kept, never deleted).
+    The master key wraps every KEK and every device key. The newest KEK encrypts new items; the older ones stay
+    for the stored items, until a re-lock (``store.relock_all``) seals those again and deletes the older KEKs.
     """
 
     def __init__(self, folder: Path, db: sqlite3.Connection, lock: threading.Lock) -> None:
@@ -681,8 +681,8 @@ class Keyring:
         return unseal(self._master, blob, aad)
 
     def rotate(self) -> str:
-        """Start a new KEK for new items; returns its id. Old KEKs are handed out until nothing is locked with
-        them (``store.relock_all`` locks stored items again and retires them)."""
+        """Start a new KEK for new items; returns its id. Stored items keep their KEK, and the older KEKs stay
+        handed out for them (only ``store.relock_all`` seals stored items again and deletes the older KEKs)."""
         kek_id, kek = secrets.token_hex(8), new_key()
         with self._lock:
             self._db.execute("INSERT INTO keks (id, wrapped, created) VALUES (?, ?, ?)",
@@ -695,31 +695,41 @@ class Keyring:
         """The deployment folder (the KEK lock file lives there)."""
         return self._folder
 
-    def retire(self, kek_id: str) -> bool:
-        """Stop handing a KEK out; never the current one. The caller has proved that nothing is locked with it
-        (see ``store.relock_all``). It is never deleted: it stays in the table, marked as retired, so a
-        ``chats.db`` from before the rotation (a backup) still opens, and so does a message that a device which
-        has not fetched the new KEK yet still seals with it. Returns True if it was handed out until now."""
+    def delete(self, kek_id: str) -> bool:
+        """Delete a KEK for good; never the current one. The caller has proved that nothing stored is locked with
+        it (see ``store.relock_all``). Whatever is still sealed with it elsewhere (a copy of ``chats.db`` from
+        before, recorded traffic) cannot be opened with this deployment's files afterwards: that is the purpose."""
         with self._lock:
             current = self.current()
             if current is None or current[0] == kek_id:
                 return False
-            done = self._db.execute("UPDATE keks SET retired = ? WHERE id = ? AND retired IS NULL",
-                                    (time.time(), kek_id)).rowcount
+            done = self._db.execute("DELETE FROM keks WHERE id = ?", (kek_id,)).rowcount
+        self._cache.pop(kek_id, None)
         return bool(done)
 
-    def retired(self) -> list[str]:
-        """Ids of the retired KEKs: kept on this machine, no longer handed out to devices."""
-        return [r[0] for r in self._db.execute("SELECT id FROM keks WHERE retired IS NOT NULL ORDER BY created, rowid")]
+    def older(self) -> list[str]:
+        """Ids of every KEK except the current one, oldest first (also one that an earlier version marked as
+        retired: kept, not handed out)."""
+        current = self.current()
+        return [r[0] for r in self._db.execute("SELECT id FROM keks ORDER BY created, rowid")
+                if current is None or r[0] != current[0]]
+
+    def forget_deleted(self) -> None:
+        """Empty the database's write-ahead log, where a deleted KEK could still be read; best effort (it is
+        skipped while another connection reads)."""
+        with self._lock:
+            self._db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
 
     def get(self, kek_id: str) -> Optional[bytes]:
-        """A KEK by id (also a retired one), or None."""
-        if kek_id in self._cache:
-            return self._cache[kek_id]
+        """A KEK by id, or None (a deleted one, or one never made here)."""
+        # The table is asked every time, not only the cache: another process (a re-lock run from the CLI while the
+        # gateway runs) may have deleted the KEK, and a deleted KEK must not stay usable from memory.
         row = self._db.execute("SELECT wrapped FROM keks WHERE id = ?", (kek_id,)).fetchone()
         if row is None:
+            self._cache.pop(kek_id, None)
             return None
-        self._cache[kek_id] = self.unwrap(bytes(row[0]), f"{V}|kek|{kek_id}")
+        if kek_id not in self._cache:
+            self._cache[kek_id] = self.unwrap(bytes(row[0]), f"{V}|kek|{kek_id}")
         return self._cache[kek_id]
 
     def current(self) -> Optional[tuple[str, bytes]]:
@@ -728,5 +738,6 @@ class Keyring:
         return (row[0], self.get(row[0])) if row else None
 
     def ids(self) -> list[str]:
-        """Ids of the KEKs handed out to devices (not the retired ones), oldest first."""
+        """Ids of the KEKs handed out to devices, oldest first (not one that an earlier version marked as
+        retired)."""
         return [r[0] for r in self._db.execute("SELECT id FROM keks WHERE retired IS NULL ORDER BY created, rowid")]

@@ -44,9 +44,9 @@ ROUTES: tuple[Route, ...] = (
           "Post the normal fixed notification to this phone's own topic now; at most one per minute. Error codes: "
           "notifications_off (this phone has them off), rate_limited", None, "NotificationsTest", (409, 429)),
     Route("DELETE", "/v1/device", "revoke_self", True,
-          "This device revokes its own entry (an app does this for its old entry after it paired again): the entry "
-          "stops working at once and a new KEK starts", None, "Revoked"),
-    Route("GET", "/v1/keys", "keys", True, "Every KEK Izmir hands out (older ones are retired after a rotation), locked to this device's agreement key", None, "Keys"),
+          "This device revokes its own entry (an app does this for its old entry after it paired again, and when it "
+          "forgets a Hermes): the entry stops working at once; no new KEK starts and nothing stored changes", None, "Revoked"),
+    Route("GET", "/v1/keys", "keys", True, "Every KEK Izmir hands out (older ones are deleted by a relock), locked to this device's agreement key", None, "Keys"),
     Route("PATCH", "/v1/p/{profile}", "rename_profile", True, "Rename a profile for every device", "ProfileRename",
           "ProfileResponse", (400, 404)),
     Route("DELETE", "/v1/p/{profile}", "remove_profile", True,

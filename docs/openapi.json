@@ -550,7 +550,7 @@
     "/v1/device": {
       "delete": {
         "operationId": "revoke_self",
-        "summary": "This device revokes its own entry (an app does this for its old entry after it paired again): the entry stops working at once and a new KEK starts",
+        "summary": "This device revokes its own entry (an app does this for its old entry after it paired again, and when it forgets a Hermes): the entry stops working at once; no new KEK starts and nothing stored changes",
         "parameters": [
           {
             "$ref": "#/components/parameters/Protocol"
@@ -627,7 +627,7 @@
     "/v1/keys": {
       "get": {
         "operationId": "keys",
-        "summary": "Every KEK Izmir hands out (older ones are retired after a rotation), locked to this device's agreement key",
+        "summary": "Every KEK Izmir hands out (older ones are deleted by a relock), locked to this device's agreement key",
         "parameters": [
           {
             "$ref": "#/components/parameters/Protocol"

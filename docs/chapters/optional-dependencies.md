@@ -25,7 +25,7 @@ Why Tailscale:
 
 What it means:
 
-- Izmir does not rely on it for secrecy: content is encrypted end to end and Izmir's HTTPS certificate is pinned
+- Izmir does not rely on it for secrecy: content is encrypted between the app and Izmir, and Izmir's HTTPS certificate is pinned
   ([security](security.md)).
 - It sees which of your devices connect, and when.
 - When it is down, the phone cannot reach Hermes away from home. Messages wait; nothing is lost.

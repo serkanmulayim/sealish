@@ -8,7 +8,6 @@ Message bodies, titles and files are stored encrypted, exactly as apps receive t
 
 import hashlib
 import json
-import logging
 import os
 import secrets
 import sqlite3
@@ -21,12 +20,11 @@ from typing import Any, Iterator, Optional
 
 try:
     import fcntl  # file locks across processes
-except ImportError:  # a system without them (Windows): KEKs are then never retired
+except ImportError:  # a system without them (Windows): KEKs are then never deleted
     fcntl = None
 
 from . import crypto
 
-logger = logging.getLogger(__name__)
 
 PAIR_CODE_TTL_S = 300  # a pairing code (and its QR) is valid for 5 minutes
 PAIR_CODE_MAX_ATTEMPTS = 5  # wrong guesses allowed per code before it is burned
@@ -149,19 +147,15 @@ DEPLOYMENT_DB = "deployment.db"  # devices, pairing codes and KEKs
 CHATS_DB = "chats.db"  # one profile's conversations
 
 
-def relock_quietly() -> None:
-    """Lock stored items again with the current KEK and retire unused KEKs (own connections; errors are logged).
-    For a background thread of the gateway: at start, and after a device revoked itself."""
-    keys = devices_store()
-    try:
-        done = relock_all(keys)
-        if done["relocked"] or done["retired"] or done["unreadable"]:
-            logger.info("izmir: %(relocked)d stored item(s) locked again with the current key, %(retired)d old "
-                        "key(s) removed, %(kept)d kept, %(unreadable)d item(s) unreadable", done)
-    except Exception:
-        logger.exception("izmir: could not lock stored items again with the current key (old keys are kept)")
-    finally:
-        keys.close()
+def announce_new_key(devices: "Store") -> None:
+    """Tell the apps of every profile that a new KEK started (one ``keys`` sync event per profile), so they fetch
+    it without waiting for their next refused message."""
+    for path in profile_databases():
+        chats = Store(path, keyring=devices.keyring)
+        try:
+            chats.announce_keys()
+        finally:
+            chats.close()
 
 
 def devices_store() -> "Store":
@@ -184,11 +178,11 @@ def profile_databases() -> list[Path]:
 
 class KeyUse:
     """A lock on the deployment's KEKs across processes (gateway, CLI, `hermes send`): whoever seals an item
-    holds it shared from reading the current KEK until the item is written; retiring a KEK needs it alone."""
+    holds it shared from reading the current KEK until the item is written; deleting a KEK needs it alone."""
 
     def __init__(self, folder: Path) -> None:
         self._path = folder / KEY_LOCK_FILE  # the lock file (empty)
-        self.works = fcntl is not None  # False where the system has no file locks: KEKs are then never retired
+        self.works = fcntl is not None  # False where the system has no file locks: KEKs are then never deleted
 
     @contextmanager
     def hold(self, alone: bool = False) -> Iterator[None]:
@@ -205,15 +199,14 @@ class KeyUse:
 
 
 def relock_all(devices: "Store") -> dict[str, int]:
-    """Lock every profile's stored items again with the current KEK, then retire each older KEK that nothing
-    is locked with any more: it is then no longer handed out to devices. No KEK is ever deleted. Returns
-    {relocked, unreadable, retired, kept}: ``retired`` = KEKs retired by this run; ``kept`` = older KEKs still
-    handed out because items are locked with them.
+    """Lock every profile's stored items again with the current KEK, then delete each older KEK that nothing
+    is locked with any more. Returns {relocked, unreadable, deleted, kept}: ``deleted`` = KEKs deleted by this
+    run; ``kept`` = older KEKs kept because items are still locked with them.
 
     Safe to stop at any point and to run again: each item is replaced in one write, and a KEK is deleted only
-    retired only after a count, made while no process can seal, finds nothing locked with it in any profile.
+    after a count, made while no process can seal, finds nothing locked with it in any profile.
     """
-    keyring, out = devices.keyring, {"relocked": 0, "unreadable": 0, "retired": 0, "kept": 0}
+    keyring, out = devices.keyring, {"relocked": 0, "unreadable": 0, "deleted": 0, "kept": 0}
 
     def sweep(held: bool) -> set[str]:
         """Re-lock each profile's items; returns the KEK ids still named afterwards."""
@@ -231,20 +224,20 @@ def relock_all(devices: "Store") -> dict[str, int]:
 
     sweep(False)  # the long part, while everything keeps running
     lock = KeyUse(keyring.folder)
-    current = keyring.current()[0]
     if not lock.works:
-        out["kept"] = len(keyring.ids()) - 1
+        out["kept"] = len(keyring.older())
         return out
     with lock.hold(alone=True):  # nobody is sealing now: what the count finds is all there is
         out["unreadable"] = 0
         used = sweep(True)
-        for kek_id in keyring.ids():
-            if kek_id == current:
-                continue
-            if kek_id in used or not keyring.retire(kek_id):
+        for kek_id in keyring.older():
+            # "?" = an envelope whose KEK id cannot be read: which KEK it needs is unknown, so none is deleted.
+            if kek_id in used or "?" in used or not keyring.delete(kek_id):
                 out["kept"] += 1
             else:
-                out["retired"] += 1
+                out["deleted"] += 1
+    if out["deleted"]:
+        keyring.forget_deleted()
     return out
 
 
@@ -464,16 +457,15 @@ class Store:
         return [d for d in self.devices() if not d["revoked"] and not d["pq"] and d["paired"]]
 
     def revoke_devices(self, device_ids: list[str]) -> int:
-        """Revoke the devices with exactly these ids and start one new KEK for all of them; returns how many were
-        revoked. A revoked device's notification topic is forgotten: nothing is posted to it any more."""
+        """Revoke the devices with exactly these ids; returns how many were revoked. Only the entries stop
+        working: no key changes (a new KEK is a separate decision, `hermes izmir rotate-keys`). A revoked device's
+        notification topic is forgotten: nothing is posted to it any more."""
         count = 0
         with self._lock:
             for device_id in device_ids:
                 count += self._db.execute("UPDATE devices SET revoked = 1 WHERE id = ? AND revoked = 0",
                                           (device_id,)).rowcount
             self._db.execute("DELETE FROM notify_topics WHERE device_id IN (SELECT id FROM devices WHERE revoked = 1)")
-        if count:
-            self.keyring.rotate()  # a revoked device cannot read anything new, even if it gets the ciphertext
         return count
 
     def active_devices(self, device_id_prefix: str) -> list[dict[str, Any]]:
@@ -522,7 +514,7 @@ class Store:
     @contextmanager
     def _sealing(self, held: bool = False) -> Iterator[None]:
         """The write lock for a change that seals with the current KEK: also holds the deployment's key lock
-        (shared), so the KEK cannot be retired before the item is written. ``held``: the caller holds it alone."""
+        (shared), so the KEK cannot be deleted before the item is written. ``held``: the caller holds it alone."""
         if held:
             with self._lock:
                 yield
@@ -531,8 +523,8 @@ class Store:
             yield
 
     def old_key(self, envelope: Any) -> bool:
-        """Whether an envelope from an app names a KEK that is not the current one. After a rotation (a revoke
-        starts one) an older KEK is also held by the revoked device, so nothing new is accepted under it."""
+        """Whether an envelope from an app names a KEK that is not the current one. After a rotation an older
+        KEK may also be held by a revoked device, so nothing new is accepted under it."""
         return isinstance(envelope, dict) and envelope.get("kek") != self.keyring.current()[0]
 
     def relock(self, held: bool = False) -> tuple[int, int]:
@@ -563,10 +555,14 @@ class Store:
                                             (sealed, item, row[column])).rowcount
                     changed += done
         if changed:
-            with self._sealing(held):  # tell apps to fetch the KEKs: one event, naming the current KEK
-                self._db.execute("DELETE FROM events WHERE kind = 'keys'")
-                self._event("keys", {"kek": self.keyring.current()[0]})
+            self.announce_keys(held)
         return changed, failed
+
+    def announce_keys(self, held: bool = False) -> None:
+        """Tell this profile's apps to fetch the KEKs: one ``keys`` sync event that names the current KEK."""
+        with self._sealing(held):
+            self._db.execute("DELETE FROM events WHERE kind = 'keys'")
+            self._event("keys", {"kek": self.keyring.current()[0]})
 
     def _reseal_message(self, row: sqlite3.Row) -> str:
         """A message row's body sealed again with the current KEK (JSON text)."""
@@ -592,7 +588,7 @@ class Store:
 
     def kek_ids_in_use(self) -> set[str]:
         """The KEK ids named by any stored envelope (titles, message bodies, their copies in the sync log); an
-        envelope without a readable id counts as "?" (so no KEK is retired on its account by mistake)."""
+        envelope without a readable id counts as "?" (so no KEK is deleted on its account by mistake)."""
         found: set[str] = set()
         for table, column, kek_path, where in (("messages", "body", "$.kek", "1"), ("conversations", "title", "$.kek", "1"),
                                                ("events", "data", "$.enc.kek", "kind = 'message'"),

@@ -8,20 +8,20 @@ the Hermes gateway, with no backend in between. Any app that speaks the protocol
 
 ```mermaid
 flowchart LR
-    App["App"] -- "HTTPS (pinned)<br/>+ end-to-end encryption" --> Izmir["Izmir<br/>(in the Hermes gateway)"]
+    App["App"] -- "HTTPS (pinned)<br/>+ a second encryption layer" --> Izmir["Izmir<br/>(in the Hermes gateway)"]
     Izmir --> P1["Profile A"]
     Izmir --> P2["Profile B"]
 ```
 
-- End-to-end encrypted messages, chat names and files (AES-256-GCM), over pinned HTTPS, or through an HTTPS
-  proxy such as Cloudflare Tunnel.
+- Messages, chat names and files are encrypted between the app and Izmir (AES-256-GCM), in addition to pinned
+  HTTPS or an HTTPS proxy such as Cloudflare Tunnel. Izmir decrypts them and passes them to Hermes and to the
+  model provider.
 - QR pairing, with an optional passphrase; every call signed by a key held in the phone's hardware, every answer
   signed by Izmir; revoke any device at once.
 - Post-quantum cryptography (PQC) for every phone that supports it (Android 17+, iOS 26+): ML-KEM-1024 and
   ML-DSA-87 next to P-256 for pairing, key delivery and signatures. Other phones are refused; a setup setting
   lets them pair with elliptic-curve cryptography alone (ECC, P-256) from the same QR
-  ([the two modes](docs/chapters/encryption-and-pairing-protocol.md#the-two-modes)). **Support for ECC-only phones
-  will be removed soon:** pairing will then need PQC (P-256 stays, together with ML-KEM and ML-DSA).
+  ([the two modes](docs/chapters/encryption-and-pairing-protocol.md#the-two-modes)).
 - One listener per Hermes, shared by every served profile; each profile keeps its own chats.
 - Sync with no loss while offline, delivery status, typing, approval and question cards, files both ways.
 - A home chat for cron results (`deliver: izmir`) and `hermes send --to izmir`.

@@ -12,6 +12,7 @@ import unicodedata
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent  # tests folder
+PROXY_ADDRESS = "izmir.example.com:443"  # the address in the pairing texts of the HTTPS proxy route
 
 
 def load_crypto():
@@ -88,6 +89,10 @@ def build_pq(c, previous: dict, es: bytes, ee: bytes, app_epk: str, server_epk: 
                                        _hex(200, 32), pq_fingerprint=fingerprint),
         "pairing_text_passphrase": c.pairing_text("192.168.1.30:8790", "ABCD-EFGH", c.public_bytes(server_static),
                                                   _hex(200, 32), salt=salt, pq_fingerprint=fingerprint),
+        # All three flags: the HTTPS proxy route, the passphrase and the post-quantum fingerprint.
+        "pairing_text_proxy_passphrase": c.pairing_text(PROXY_ADDRESS, "ABCD-EFGH", c.public_bytes(server_static),
+                                                        _hex(200, 32), c.QR_TLS_PROXY, salt=salt,
+                                                        pq_fingerprint=fingerprint),
         "app_kem_seed": _hex(3, 64).hex(), "kem_epk": kem_epk,
         "device_kem_seed": _hex(4, 64).hex(), "device_kem_public": c.b64e(c.mlkem_public(device_kem)),
         "device_dsa_seed": _hex(5, 32).hex(), "device_dsa_public": c.b64e(c.mldsa_public(device_dsa)),
@@ -381,6 +386,15 @@ def build(c, previous: dict | None = None) -> dict:
                                        salt=salt),
     }
 
+    # The HTTPS proxy route: the QR carries the proxy flag (bit 0, no extra bytes), alone and with the passphrase.
+    v["proxy"] = {
+        "address": PROXY_ADDRESS,
+        "pairing_text": c.pairing_text(PROXY_ADDRESS, "ABCD-EFGH", c.public_bytes(server_static), _hex(200, 32),
+                                       c.QR_TLS_PROXY),
+        "pairing_text_passphrase": c.pairing_text(PROXY_ADDRESS, "ABCD-EFGH", c.public_bytes(server_static),
+                                                  _hex(200, 32), c.QR_TLS_PROXY, salt=salt),
+    }
+
     # Signatures: a call signed by the device's signing key, and Izmir's answer signed by its pairing key
     # (deterministic ECDSA here, so the file is reproducible; apps must accept any valid signature).
     path, stamp, nonce = "/v1/p/default/cards/msg-00000001/answer?x=1", "1000", c.b64e(_hex(210, 16))
@@ -426,11 +440,20 @@ def check(c, vectors: dict) -> None:
     pp = vectors["passphrase"]
     assert unicodedata.normalize("NFKC", pp["passphrase"]).strip() == pp["normalized"]
     assert c.parse_pairing(pp["pairing_text"])["s"].hex() == pp["salt"]
+    assert c.parse_pairing(pp["pairing_text"])["f"] == c.QR_PASSPHRASE
+    assert c.parse_pairing(vectors["pairing"]["pairing_text"])["f"] == 0
+    x = vectors["proxy"]
+    plain, with_phrase = c.parse_pairing(x["pairing_text"]), c.parse_pairing(x["pairing_text_passphrase"])
+    assert plain["f"] == c.QR_TLS_PROXY and plain["a"] == x["address"] and plain["s"] is None and plain["q"] is None
+    assert with_phrase["f"] == c.QR_TLS_PROXY | c.QR_PASSPHRASE and with_phrase["s"].hex() == pp["salt"]
     if c.pq_available():
         q = vectors["post_quantum"]
         parsed = c.parse_pairing(q["pairing_text_passphrase"])
         assert parsed["q"].hex() == q["fingerprint"] and parsed["s"].hex() == pp["salt"]
         assert c.parse_pairing(q["pairing_text"])["q"].hex() == q["fingerprint"]
+        every = c.parse_pairing(q["pairing_text_proxy_passphrase"])
+        assert every["f"] == c.QR_KNOWN_FLAGS and every["a"] == x["address"]
+        assert every["s"].hex() == pp["salt"] and every["q"].hex() == q["fingerprint"]
         assert c.pq_fingerprint(c.b64d(q["server_kem_public"]), c.b64d(q["server_dsa_public"])).hex() == q["fingerprint"]
         assert c.unseal(bytes.fromhex(q["req_key"]), c.b64d(q["req_box"]), q["req_aad"]).decode() == q["request"]
         qs = q["signing"]

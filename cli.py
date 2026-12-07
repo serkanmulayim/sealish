@@ -28,7 +28,7 @@ from . import crypto, qr
 from .notifications import commands as notifications
 from .store import (DEFAULT_HOME_NAME, HOME_ENV, HOME_NAME_ENV, VOICE_ENV, PAIR_CODE_TTL_S, REVOKE_MIN_CHARS, Store,
                     clean_name, deployment_dir, devices_store, load_passphrase, load_shared_config, profile_id,
-                    relock_all, save_passphrase, save_shared_config, stt_ready)
+                    announce_new_key, relock_all, save_passphrase, save_shared_config, stt_ready)
 
 DEFAULT_PORT = 8790  # same default as the adapter
 DEFAULT_HOST = "127.0.0.1"  # loopback only; a tunnel or proxy exposes it
@@ -37,7 +37,8 @@ TAILNET = ipaddress.ip_network("100.64.0.0/10")  # the address range Tailscale g
 PINNED = "Izmir's own certificate, by its fingerprint in the QR (certificate pinning)"
 PUBLIC = "the proxy's public certificate (checked against public certificate authorities)"
 PASSPHRASE_HELP = ("Typed in the app when a phone pairs, so a QR alone can't pair; it never crosses the network. "
-                   "Longer is stronger: four or more random words.")
+                   "Make it complex and long: five or more random words, or a long mix of letters, digits and "
+                   "symbols.")
 PQ_MISSING = ("this Hermes's Python cannot do ML-KEM and ML-DSA (its `cryptography` needs OpenSSL 3.5 or newer); "
               "update Hermes")
 PROFILE_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")  # Hermes's rule for profile names (skips e.g. .deleted)
@@ -94,10 +95,13 @@ def setup(parser: argparse.ArgumentParser) -> None:
                         "state)")
     n.add_argument("--program", default=None, help="Path of the ntfy program, when it is not on PATH")
     sub.add_parser("devices", help="List paired devices")
-    r = sub.add_parser("revoke", help="Revoke a paired device (also starts a new encryption key)")
+    r = sub.add_parser("revoke", help="Revoke a paired device: its entry stops working; no encryption key changes")
     r.add_argument("device_id", help="Device id, or at least its first 6 characters when they fit one device only "
                                      "(see the devices command)")
-    sub.add_parser("rotate-keys", help="Start a new encryption key and lock stored messages again with it")
+    k = sub.add_parser("rotate-keys", help="Start a new encryption key: new messages use it, stored ones keep theirs")
+    k.add_argument("--relock", action="store_true",
+                   help="Also encrypt every stored message again with the new key and delete the older keys (a copy "
+                        "of chats.db from before no longer opens; safe to stop and run again)")
     pg = sub.add_parser("purge", help="Delete Izmir's data for every profile: paired devices, keys, chats (asks "
                                       "twice; disable every profile first)")
     pg.add_argument("--dry-run", action="store_true", help="Show what would be deleted, change nothing")
@@ -321,10 +325,12 @@ def settle_ecc_only(allow: bool, confirm: Callable[[str], bool]) -> bool:
         if allowed:  # saved first: nobody pairs this way meanwhile
             save_shared_config(shared["host"], shared["port"], allow_ecc_only_phones=False)
         if old:
-            # One call for all of them: one new encryption key, not one per device.
             store.revoke_devices([d["id"] for d in old])
-            print(f"  Revoked {len(old)} device(s); a new encryption key was started.")
-            print("  " + relock_report(store).replace("\n", "\n  "))
+            print(f"  Revoked {len(old)} device(s).")
+            # Said here instead of REVOKED_NOTE: the reason for a new key is how their keys travelled, not a loss.
+            print(f"  No encryption key changed. The keys these phones received travelled under P-256 alone: "
+                  f"{_cmd()} rotate-keys --relock\n  starts a new key, encrypts everything stored again and "
+                  f"deletes the older keys.")
     finally:
         if store is not None:
             store.close()
@@ -355,17 +361,19 @@ def ecc_only_line() -> str:
 
 
 def keys_line() -> str:
-    """The KEKs of this Hermes, for `status`: how many are handed out to devices and how many retired ones are
-    kept (retired keys are never deleted, so a backup from before a rotation still opens)."""
+    """The KEKs of this Hermes, for `status`: the newest one, and how many older ones are kept for the stored
+    messages."""
     if not (deployment_dir() / "deployment.db").exists():
         return "none yet (created at the first pairing)"
     store = devices_store()
     try:
-        handed, retired = len(store.keyring.ids()), len(store.keyring.retired())
+        older = len(store.keyring.older())
     finally:
         store.close()
-    return (f"{handed} handed out to paired devices; {retired} retired key(s) kept on this machine "
-            f"(not handed out, never deleted)")
+    if not older:
+        return "1 (new and stored messages use it)"
+    return (f"{older + 1}: the newest for new messages, {older} older one(s) kept for stored messages "
+            f"({_cmd()} rotate-keys --relock encrypts those again and deletes the older keys)")
 
 
 def print_pair_code(store: Store) -> str:
@@ -485,21 +493,31 @@ def home_line() -> str:
     return f'on, "{name}": cron `deliver: izmir` and `hermes send --to izmir "…"` arrive there'
 
 
+# Said after a new KEK started without a re-lock: what it covers, and how to cover the stored messages too.
+NEW_KEY_NOTE = ("New messages and titles use the new key. Stored ones keep the key they have: nothing stored was "
+                "changed, and the older keys stay in use for them.\n{cmd} rotate-keys --relock also encrypts "
+                "everything stored again and deletes the older keys.")
+
+# Said after a revoke: it changes no key, and what to run when the revoked phone may be in other hands.
+REVOKED_NOTE = ("No encryption key changed. If the phone is lost or stolen, also run: {cmd} rotate-keys --relock")
+
+
 def relock_report(store: Store) -> str:
-    """Lock stored messages and titles again with the newest key, retire unused old keys, and say what happened."""
+    """Lock stored messages and titles again with the newest key, delete the older keys that nothing uses any
+    more, and say what happened."""
     try:
         done = relock_all(store)
-    except Exception as exc:  # e.g. a profile's database is locked: nothing is lost, old keys are kept
-        return (f"Stored messages could not all be locked again with the new key ({exc}); the old keys are kept and "
-                f"everything stays readable. It is tried again when the gateway starts.")
-    text = f"{done['relocked']} stored item(s) were locked again with the new key."
+    except Exception as exc:  # e.g. a profile's database is locked: nothing is lost, no key was deleted
+        return (f"Stored messages could not all be encrypted again with the new key ({exc}); no key was deleted and "
+                f"everything stays readable. Run {_cmd()} rotate-keys --relock again to finish.")
+    text = f"{done['relocked']} stored item(s) were encrypted again with the new key."
+    if done["deleted"]:
+        text += (f"\n{done['deleted']} older key(s) were deleted. A copy of chats.db from before this command no "
+                 f"longer opens.")
     if done["kept"]:
-        text += (f"\n{done['kept']} old key(s) are still handed out to paired devices: " + (
+        text += (f"\n{done['kept']} older key(s) were kept: " + (
             f"{done['unreadable']} stored item(s) could not be opened." if done["unreadable"]
             else "this system has no file locks, or items are still locked with them."))
-    else:
-        text += ("\nOld keys are no longer handed out to devices. They are kept on this machine (never deleted), so "
-                 f"older backups still open. Retired keys kept: {len(store.keyring.retired())}.")
     return text
 
 
@@ -678,7 +696,7 @@ def ask_passphrase() -> str:
     while True:
         first = _secret("New passphrase")
         if len(first.strip()) < crypto.PASSPHRASE_MIN:
-            print(f"  Use at least {crypto.PASSPHRASE_MIN} characters; longer is stronger.")
+            print(f"  Use at least {crypto.PASSPHRASE_MIN} characters; complex and long is stronger.")
         elif _secret("Again") != first:
             print("  They differ; try again.")
         else:
@@ -925,11 +943,13 @@ def handle(args: argparse.Namespace) -> None:
                     print(f"  {d['id'][:12]}  {clean_name(d['name'])}")
             else:
                 store.revoke_devices([found[0]["id"]])
-                print("Revoked 1 device(s); a new encryption key was started.")
-                print(relock_report(store))
+                print("Revoked 1 device(s).")
+                print(REVOKED_NOTE.format(cmd=_cmd()))
         elif args.izmir_cmd == "rotate-keys":
             store.keyring.rotate()
+            announce_new_key(store)
             print("New encryption key started. Paired apps fetch it automatically.")
-            print(relock_report(store))
+            # The re-lock is asked for, never automatic: it rewrites everything stored and deletes keys for good.
+            print(relock_report(store) if getattr(args, "relock", False) else NEW_KEY_NOTE.format(cmd=_cmd()))
     finally:
         store.close()

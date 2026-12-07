@@ -18,9 +18,9 @@
   [HTTPS proxy route](setup.md#2-setup), flagged in the QR, HTTPS ends at the proxy and apps
   check its certificate against public certificate authorities and the host name instead (the proxy's settings
   decide the TLS version towards the app).
-- Inside HTTPS, message bodies, conversation titles and files are encrypted a second time, end to end, between
+- Inside HTTPS, message bodies, conversation titles and files are encrypted a second time, between
   the app and Izmir ([section 3](#3-encryption)).
-- Every request after pairing is signed by a key held in the phone's hardware, and every response by Izmir
+- Every request after pairing is signed by keys of the phone ([where they are kept](#keys-on-the-phone)), and every response by Izmir
   ([section 6](#6-signed-requests-and-responses)). No secret travels with a request.
 - Optionally, pairing also needs a passphrase that the user types in the app; it is mixed into the pairing keys
   and never sent ([passphrase](#passphrase)).
@@ -69,15 +69,18 @@ and a 32-byte output. These keys exist in both modes. "Held by Izmir" means a fi
 | Key | Type | Held by | Purpose |
 |---|---|---|---|
 | **Pairing key** | P-256 key pair, long-term | Izmir (`server_key.pem`); its **public** half is `k` in the QR | Authenticates Izmir during pairing; signs every response |
-| **Agreement key** | P-256 key pair, long-term, one per app | The app's hardware key store (e.g. the Android Keystore); Izmir keeps the **public** half | Receives KEKs |
-| **Signing key** | P-256 key pair, long-term, one per app | The app's hardware key store; Izmir keeps the **public** half | Signs every request |
-| **KEK** (key encryption key) | 256-bit random key | Izmir (sealed with the master key) and every paired app | Wraps DEKs. The newest is used for new items; an older one is retired once nothing is locked with it: kept by Izmir, no longer handed out ([rotation](#7-key-rotation)); each has a 16-hex-character id |
+| **Agreement key** | P-256 key pair, long-term, one per app | The app ([on the phone](#keys-on-the-phone)); Izmir keeps the **public** half | Receives KEKs |
+| **Signing key** | P-256 key pair, long-term, one per app | The app ([on the phone](#keys-on-the-phone)); Izmir keeps the **public** half | Signs every request |
+| **KEK** (key encryption key) | 256-bit random key | Izmir (sealed with the master key) and every paired app | Wraps DEKs. The newest is used for new items; the older ones stay for the stored items until a [relock](revoke-rotate-relock.md#4-relock) deletes them ([rotation](#7-key-rotation)); each has a 16-hex-character id |
 | **DEK** (data encryption key) | 256-bit random key, one per message or title | Inside each envelope, wrapped with a KEK | Encrypts one message body or title |
 | **File key** | 256-bit random key, one per file | Inside the encrypted message that announces the file | Encrypts one file |
 | **Master key** | 256-bit random key | Izmir only (`master.key`); it is never sent anywhere | Seals the KEKs stored in `deployment.db` |
+| **TLS certificate** | Self-signed certificate with a P-256 key | Izmir (`tls.pem`); the SHA-256 of the certificate is `t` in the QR | HTTPS for every request ([overview](#1-overview)) |
+| **Passphrase key** `p` | 256-bit key derived from the pairing passphrase, when one is set | Izmir (`passphrase.json`, with its salt); the app derives it at pairing and does not keep it | Mixed into the pairing keys; the token of the unsigned requests ([passphrase](#passphrase)) |
 | **One-time keys** `e`, `s`, `x` | P-256 key pairs, used once | `e`: the app; `s`, `x`: Izmir. The private half is discarded after one use; the **public** half travels as `epk` | Pairing (`e`, `s`) and KEK delivery (`x`) |
 
-The private halves of the agreement and signing keys never leave the app's hardware.
+The private halves of the agreement and signing keys never leave the phone's key store
+([keys on the phone](#keys-on-the-phone)).
 [Post-quantum mode](#keys-in-post-quantum-mode) adds an ML-KEM and an ML-DSA key next to the pairing, agreement
 and signing keys; the other keys are the same in both modes.
 
@@ -95,9 +98,30 @@ instead of it.
 |---|---|---|---|---|
 | **Izmir's ML-KEM key** | ML-KEM-1024 key pair, long-term | Pairing key | Izmir (`server_mlkem.key`); public half from `GET /v1/pq-keys` | Second secret of the pairing request |
 | **Izmir's ML-DSA key** | ML-DSA-87 key pair, long-term | Pairing key | Izmir (`server_mldsa.key`); public half from `GET /v1/pq-keys` | Second signature on every response to a post-quantum device |
-| **Device ML-KEM key** | ML-KEM-1024 key pair, long-term, one per app | Agreement key | iOS: Secure Enclave. Android: software key, stored encrypted by a hardware-held AES key (Android has no ML-KEM). Izmir keeps the **public** half | Second secret of every KEK delivery |
-| **Device ML-DSA key** | ML-DSA-87 key pair, long-term, one per app | Signing key | iOS: Secure Enclave. Android: the Keystore where its hardware supports ML-DSA, otherwise stored like the ML-KEM key. Izmir keeps the **public** half | Second signature on every request |
+| **Device ML-KEM key** | ML-KEM-1024 key pair, long-term, one per app | Agreement key | The app ([on the phone](#keys-on-the-phone)); Izmir keeps the **public** half | Second secret of every KEK delivery |
+| **Device ML-DSA key** | ML-DSA-87 key pair, long-term, one per app | Signing key | The app ([on the phone](#keys-on-the-phone)); Izmir keeps the **public** half | Second signature on every request |
 | **One-time ML-KEM key** `m` | ML-KEM-1024 key pair, used once | One-time keys `e` and `s` | The app; the public half travels as `pq.epk` | Second secret of the pairing response |
+
+### Keys on the phone
+
+| Key | iPhone and iPad | Android |
+|---|---|---|
+| Agreement and signing key (P-256) | Secure Enclave | Keystore (the place the phone gives: its trusted environment, TEE, on most phones) |
+| Device ML-DSA key | Secure Enclave | Keystore: the StrongBox chip when the phone has one that makes the key and signs quickly, else the Keystore's default place. A software key, saved sealed, on a phone whose Keystore makes no ML-DSA key |
+| Device ML-KEM key | Secure Enclave | A software key, saved sealed (Android's Keystore has no ML-KEM) |
+| KEKs | Saved sealed | Saved sealed |
+
+"Saved sealed" means encrypted with an AES-256-GCM key of the app:
+
+- iOS 26: that key is saved wrapped. It opens only with a secret that an ML-KEM key in the Secure Enclave
+  computes, so a copy of the Keychain does not give it. On older iOS it is a Keychain item of this device only.
+- Android: that key is a Keystore key, in the StrongBox chip when the phone has one that works with it. It cannot
+  be read out, but software that runs as the app can ask the Keystore to use it.
+
+A software key can therefore be copied by malware that fully controls the phone; a key in the Secure Enclave, the
+StrongBox chip or the TEE cannot, it can only be used while the malware runs there. The Android app's Settings,
+under the Hermes, says where each key of that pairing is. A Simulator or emulator has no such hardware: its keys
+are software keys.
 
 Public key sizes: ML-KEM-1024 1568 bytes (ciphertext 1568 bytes), ML-DSA-87 2592 bytes (signature 4627 bytes).
 The QR carries a 48-byte **fingerprint** of Izmir's two keys instead of the keys:
@@ -109,11 +133,11 @@ next to them, never instead of it.
 ```mermaid
 flowchart LR
     M["Master key<br/>(Izmir only)"] -- "seals at rest" --> K["KEKs"]
-    A["Agreement key, P-256<br/>(app hardware)"] -- "receives" --> K
+    A["Agreement key, P-256<br/>(app key store)"] -- "receives" --> K
     AK["Device ML-KEM key<br/>(post-quantum mode)"] -- "receives, together with<br/>the agreement key" --> K
     K -- "wraps" --> E["DEK / file key<br/>(one per item)"]
     E -- "encrypts" --> C["Message body, title, file"]
-    S["Signing key, P-256<br/>(app hardware)"] -- "signs" --> Q["Every request"]
+    S["Signing key, P-256<br/>(app key store)"] -- "signs" --> Q["Every request"]
     SD["Device ML-DSA key<br/>(post-quantum mode)"] -- "also signs" --> Q
     P["Pairing key, P-256<br/>(Izmir)"] -- "signs" --> R["Every response"]
     PD["Izmir's ML-DSA key<br/>(post-quantum mode)"] -- "also signs" --> R
@@ -147,9 +171,9 @@ announces the file.
 
 **Stored as sent.** Izmir keeps every message, title and file in the sealed form above and hands that same
 blob to every device. A sync that returns many messages therefore needs no encryption work, and a new device
-only needs the KEKs ([key delivery](#5-key-delivery)). Only a [key rotation](#7-key-rotation) seals stored items
+only needs the KEKs ([key delivery](#5-key-delivery)). Only a [relock](revoke-rotate-relock.md#4-relock) seals stored items
 again. This is the reason for encrypted storage; it does not protect against someone who holds the whole
-machine ([Security](security.md#1-why-end-to-end-encryption)).
+machine ([Security](security.md#1-why-a-second-encryption-layer)).
 
 `sender` is `user` or `agent`; with it in the AAD, a reply sent back as the user's own message does not decrypt.
 Shared test vectors for app implementations: `tests/vectors.json` (built by `tests/vectors.py`). Its `refused` section lists inputs every implementation must refuse (changed, cut or mixed-up blobs, envelopes, files and pairing texts), and `file_sizes` lists files at the sizes where the chunk count changes.
@@ -213,7 +237,7 @@ refuses the QR and asks for an update. A Hermes without the algorithms prints th
 ### Steps in P-256 mode
 
 0. **On the Hermes machine**: `hermes izmir pair` creates a one-time code and prints the QR and the text.
-1. **The app** reads the QR (or the pasted text). It creates its agreement key and signing key in its hardware
+1. **The app** reads the QR (or the pasted text). It creates its agreement key and signing key in its
    key store, and a one-time key pair `e`. It computes `es = ECDH(e, k)` and sends `POST /v1/pair` over HTTPS
    pinned to `t`:
    - `epk`: `e`'s public key (uncompressed, base64url);
@@ -248,11 +272,11 @@ sequenceDiagram
     U->>I: hermes izmir pair
     Note over I: new one-time code (5 min)
     I-->>A: QR or text: a (address), c (code), k (pairing public key), t (certificate hash), f (flags), salt
-    Note over A: create agreement key and signing key in hardware<br/>one-time key pair e, es = ECDH(e, k)<br/>p from the typed passphrase (if flagged)
+    Note over A: create agreement key and signing key in its key store<br/>one-time key pair e, es = ECDH(e, k)<br/>p from the typed passphrase (if flagged)
     A->>I: POST /v1/pair {epk: e public, box(code, name, agree_key, sign_key)}<br/>HTTPS pinned to t
     Note over I: es = ECDH(pairing private key, epk), open the box with p<br/>redeem the code, new device_id, store both public keys<br/>one-time key pair s, ee = ECDH(s, epk)
     I->>A: {epk: s public, box(device_id, current, epk, keys)}<br/>KEKs locked to the agreement key
-    Note over A: ee = ECDH(e, s public), open the box<br/>unlock the KEKs in hardware, discard e
+    Note over A: ee = ECDH(e, s public), open the box<br/>unlock the KEKs, discard e
 ```
 
 ### Steps in post-quantum mode
@@ -342,7 +366,7 @@ it also needs the salt, which is only in the QR.
 
 KEKs reach an app only locked to its agreement key (ECIES). For each delivery Izmir creates a one-time key pair
 `x`, computes `wrap = HKDF(ECDH(x, agreement public key), "kek")` and seals every KEK with `wrap`. The result is
-`{current, epk: x's public key, keys:[{id, key}]}`; the app computes the same `wrap` inside its hardware key store.
+`{current, epk: x's public key, keys:[{id, key}]}`; the app computes the same `wrap` inside its key store.
 This happens in the pairing response and in `GET /v1/keys` ([key rotation](#7-key-rotation)).
 
 ### Key delivery in post-quantum mode
@@ -404,7 +428,7 @@ sequenceDiagram
     autonumber
     participant A as App
     participant I as Izmir
-    Note over A: time, new nonce<br/>signature by the hardware signing key
+    Note over A: time, new nonce<br/>signature by the signing key
     A->>I: request + X-Izmir-Device, -Time, -Nonce, -Signature
     Note over I: check the signature with the stored public key<br/>time ±5 min, nonce not seen, device not revoked
     I->>A: response + X-Izmir-Signature (pairing key)
@@ -443,15 +467,16 @@ sequenceDiagram
 
 ## 7. Key rotation
 
-A rotation starts a new KEK: `hermes izmir rotate-keys`, and automatically on `hermes izmir revoke`.
+A rotation starts a new KEK. It is started on the Hermes machine (`hermes izmir rotate-keys`); a revoke starts
+none. The operations, and the optional relock of the stored items, are in
+[Revoke, rotate, relock](revoke-rotate-relock.md). What an app sees:
 
 | Step | What happens |
 |---|---|
-| 1. Rotate | A new KEK is created; new messages and titles use it |
-| 2. Re-lock | Every stored message, title and sync-log copy, in every profile, is opened and sealed again with the new KEK |
-| 3. Retire | The old KEK is no longer handed out to devices. Izmir keeps it; no KEK is ever deleted |
-| 4. Apps follow | Every `sync` response names the current KEK id (`kek`). An app that sees an unknown KEK id calls `GET /v1/keys` and gets the current KEK ([key delivery](#5-key-delivery)) |
-| 5. Old KEK refused | A message or title sealed with a KEK that is not the current one gets 409 `old_key`; the app fetches the keys and sends it again. A revoked device also holds the old KEK, so nothing new is accepted under it |
+| 1. New KEK | New messages and titles use it. Stored items keep the KEK they have |
+| 2. Apps follow | Every `sync` response names the current KEK id (`kek`), and one `keys` event is sent. An app that sees an unknown KEK id calls `GET /v1/keys` and gets every KEK that is handed out ([key delivery](#5-key-delivery)) |
+| 3. Old KEK refused | A new message or title sealed with a KEK that is not the current one gets 409 `old_key`; the app fetches the keys and sends it again |
+| 4. After a relock | Stored items arrive sealed with the new KEK, and the older KEKs are no longer handed out. The app keeps the ones it has for its own cache |
 
 ```mermaid
 sequenceDiagram
@@ -459,44 +484,16 @@ sequenceDiagram
     participant A as App
     participant I as Izmir
     Note over I: Rotate: create a new KEK
-    Note over I: Re-lock: seal every stored item again with the new KEK
-    Note over I: Retire the old KEK: keep it, stop handing it out
-    I->>A: Sync: "kek", event "keys" and envelopes name the new KEK id
+    I->>A: Sync: "kek", event "keys" and new envelopes name the new KEK id
     Note over A: This KEK id is unknown
     A->>I: GET /v1/keys (signed)
-    Note over I: Lock the current KEK to this device's agreement key
+    Note over I: Lock every KEK that is handed out to this device's agreement key
     I->>A: {current, epk, keys: [{id, key}]}
-    Note over A: Unlock the KEK in hardware, then open the items
+    Note over A: Unlock the KEKs, then open the items
 ```
 
 The diagram shows P-256 mode. In post-quantum mode the request and the response carry both signatures, and the
-KEK is also locked to the device's ML-KEM key (`pq: {ct}`).
-
-### Re-locking stored items
-
-**Re-lock**: Izmir opens a stored envelope with its old KEK and seals the same content again with the current
-KEK, in the same [envelope format](#3-encryption). The whole envelope is sealed again (a new DEK), because the
-AAD of the content names the KEK id. A file is not touched: its key is inside the re-locked message body.
-
-**Retired KEK**: a KEK that no stored envelope names any more. It stays in `deployment.db`, sealed with the
-master key, and is not sent to any device.
-
-| Question | Answer |
-|---|---|
-| When does it run? | Right after `rotate-keys` or `revoke`, while the gateway runs. The gateway also runs it at start |
-| What if it stops part-way? | Nothing is lost: each envelope is replaced in one database write, items not reached keep their old KEK, and the next run finishes |
-| When is a KEK retired? | When no envelope in any profile names it. The count is made while a lock file (`keys.lock`) keeps every process from sealing. If an item cannot be opened, its KEK stays handed out and the command says so |
-| Why keep retired KEKs? | A backup of `chats.db` from before a rotation still opens. A device that has not fetched the new KEK yet can still send a message sealed with the old one |
-| How do apps learn of it? | One `keys` [sync event](api.md#4-sync) per profile names the new KEK id. Re-locked items send no event; an app's cache keeps opening with the KEKs the app already has |
-| Do older apps work? | Yes: the envelope format is unchanged |
-| How many are kept? | `hermes izmir status` shows it |
-
-**Limits.**
-
-- Re-locking takes nothing back. A device that already received an item, or anyone with an older copy of the
-  data, still opens that copy with the old KEK.
-- Every KEK ever used stays on the Hermes machine. Someone who gets Izmir's key files (`master.key` and
-  `deployment.db`) can decrypt any envelope ever made, also from recorded traffic of chats deleted since.
+KEKs are also locked to the device's ML-KEM key (`pq: {ct}`).
 
 ## 8. Devices
 
@@ -507,13 +504,13 @@ master key, and is not sent to any device.
 - All paired apps receive the same KEKs, so each can read every conversation; a newly paired app can fetch any
   of the history ([starting on a new device](api.md#4-sync)).
 - One pairing covers every profile Izmir serves.
-- `hermes izmir devices` lists them; `hermes izmir revoke <id>` locks one out at once and starts a
-  [key rotation](#7-key-rotation), which also re-locks the stored items. A `sync` of that device that is
-  waiting at that moment ends within seconds with the [refusal](#refusals).
+- `hermes izmir devices` lists them; `hermes izmir revoke <id>` locks one out at once and changes no key
+  ([revoke, rotate, relock](revoke-rotate-relock.md)). A `sync` of that device that is waiting at that moment
+  ends within seconds with the [refusal](#refusals).
 - An app that pairs again becomes a new device next to its old entry. It then revokes the old entry itself with
-  `DELETE /v1/device`, signed with the old keys, before it deletes them. The effect is that of
-  `hermes izmir revoke`; the request can name no other device. When Izmir cannot be reached at that moment, the
-  old entry stays until it is revoked on the Hermes machine.
+  `DELETE /v1/device`, signed with the old keys, before it deletes them. Only that entry is revoked, as with
+  every revoke: no key changes and nothing stored changes. The request can name no other device. When Izmir cannot be reached at that moment, the old entry stays until it
+  is revoked on the Hermes machine.
 - An app that forgets a Hermes ("Forget this Hermes") revokes its entry the same way before it deletes its keys.
 
 [← Docs index](../index.md)

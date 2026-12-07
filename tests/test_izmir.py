@@ -163,7 +163,7 @@ def test_revoke_names_exactly_one_device(env, monkeypatch, capsys):
         for device_id in ("aaaaaa1111", "aaaaaa2222", "bbbbbb3333"):
             devices._db.execute("INSERT INTO devices (id, name, created, agree_public, sign_public) "
                                 "VALUES (?, ?, 1, x'04', x'04')", (device_id, "phone " + device_id[-4:]))
-        keys = len(devices.keyring.ids()) + len(devices.keyring.retired())
+        key_before, keys = devices.keyring.current()[0], len(devices.keyring.ids())
 
         def revoke(argument: str) -> str:
             """Run the command; returns what it printed."""
@@ -177,11 +177,15 @@ def test_revoke_names_exactly_one_device(env, monkeypatch, capsys):
         out = revoke("aaaaaa")
         assert "2 devices start with that" in out and "phone 1111" in out and "phone 2222" in out
         assert len(devices.active_devices("")) == 3  # nothing was revoked so far, and no key was started
-        assert len(devices.keyring.ids()) + len(devices.keyring.retired()) == keys
-        assert "Revoked 1 device(s)" in revoke("aaaaaa1")
+        assert len(devices.keyring.ids()) == keys
+        out = revoke("aaaaaa1")
+        assert "Revoked 1 device(s)" in out and "No encryption key changed" in out
+        assert "lost or stolen" in out and "rotate-keys --relock" in out  # what to run when it matters
         assert [d["id"] for d in devices.active_devices("")] and len(devices.active_devices("")) == 2
         assert "No active device" in revoke("aaaaaa1111")  # already revoked
         assert "Revoked 1 device(s)" in revoke("bbbbbb3333")
+        # A revoke changes no key: the same KEK is current and no other was made.
+        assert devices.keyring.current()[0] == key_before and len(devices.keyring.ids()) == keys
     finally:
         devices.close()
 
@@ -332,7 +336,7 @@ def test_ids_are_matched_whole(env):
 
 
 def test_pair_send_sync_reply_metrics_files(env, monkeypatch, capsys):
-    """The whole app flow against the real adapter and server, encrypted end to end."""
+    """The whole app flow against the real adapter and server, with encrypted content."""
     registry, manager, tmp_path = env
     received: list = []
     adapter = _adapter(registry, monkeypatch, received)
@@ -457,13 +461,13 @@ def test_pair_send_sync_reply_metrics_files(env, monkeypatch, capsys):
                              "enc": agent_reply["enc"]}
                 assert (await http.post("/v1/p/default/messages", json=reflected)).status_code == 400
 
-                # Revoking the device locks it out and starts a new KEK; other devices fetch it.
+                # Revoking the device locks it out and changes no key; other devices go on as before.
                 other = await _paired(http.__class__(base_url=base, timeout=10, verify=False), adapter, _pair_code(manager, capsys))
                 old_kek = app.current
                 _cli(manager, izmir_cmd="revoke", device_id=app.device_id[:6])
                 assert (await http.get("/v1/p/default/commands")).status_code == 401
                 await other.refresh_keys()
-                assert other.current != old_kek and old_kek in other.keks  # history stays readable
+                assert other.current == old_kek and set(other.keks) == {old_kek}
                 assert (await other.send("default", conv, "after revoke")).status_code == 200
                 await other.http.aclose()
         finally:
@@ -523,7 +527,7 @@ def test_pairing_passphrase(env, monkeypatch, capsys):
     typed("short", "short", secret, "something else", secret, secret)  # too short, then a mismatch, then right
     _cli(manager, izmir_cmd="passphrase", remove=False)
     out = capsys.readouterr().out
-    assert "at least 8 characters" in out and "differ" in out and "Longer is stronger" in out
+    assert "at least 8 characters" in out and "differ" in out and "complex and long is stronger" in out
     salt, key = store.load_passphrase()
     assert len(salt) == 16 and key == _crypto(adapter).passphrase_key(f"  {secret} ", salt)  # spaces around ignored
     assert secret not in (store.deployment_dir() / store.PASSPHRASE_FILE).read_text()  # only the derived key
@@ -1793,6 +1797,21 @@ def test_purge_command_is_wired(env, capsys):
     assert (tmp_path / "home" / "plugin-data" / "izmir").is_dir()
 
 
+def test_rotate_keys_takes_relock_as_a_parameter_that_is_off_by_default(env):
+    """`hermes izmir rotate-keys` re-locks only with `--relock`; there is no `relock` command of its own, and
+    `revoke` takes no such parameter (a revoke changes no key)."""
+    import argparse
+    registry, manager, _ = env
+    cli = sys.modules[manager._cli_commands["izmir"]["handler_fn"].__module__.rsplit(".", 1)[0] + ".cli"]
+    parser = argparse.ArgumentParser()
+    cli.setup(parser)
+    assert parser.parse_args(["rotate-keys"]).relock is False
+    assert parser.parse_args(["rotate-keys", "--relock"]).relock is True
+    for refused in (["relock"], ["revoke", "abcdef", "--relock"], ["revoke", "abcdef", "--rotate"]):
+        with pytest.raises(SystemExit):
+            parser.parse_args(refused)
+
+
 def test_profile_choice_takes_numbers_or_names_and_skips_non_profiles(tmp_path):
     """The setup question accepts numbers and names, rejects unknown parts; folders like .deleted are not profiles."""
     import importlib
@@ -2380,7 +2399,7 @@ def test_post_quantum_pairing_chat_and_mixed_devices(env, monkeypatch, capsys):
                     assert r.status_code == 200
                     assert await reader.download("default", file_id, key) == b"file bytes " * 7000
                 # A key rotation reaches both kinds of device through /v1/keys.
-                _cli(manager, izmir_cmd="rotate-keys")
+                _cli(manager, izmir_cmd="rotate-keys", relock=False)
                 for app in (new, old):
                     await app.refresh_keys()
                     assert len(app.keks) == 2
@@ -2582,9 +2601,10 @@ def test_post_quantum_pairing_modes_cannot_be_mixed(env):
             c.unseal(bytes.fromhex(q["resp_key"]), c.b64d(q["resp_box"]), aad(caps))
 
 
-def test_rotation_locks_stored_items_again_and_retires_the_old_key(env, monkeypatch, capsys):
-    """After `rotate-keys` or `revoke`, stored messages, titles and file messages reach devices locked with the
-    current KEK, in both pairing modes; the old KEK is deleted and is of no use for anything delivered later."""
+def test_rotation_leaves_stored_items_and_relock_seals_them_again(env, monkeypatch, capsys):
+    """`rotate-keys` starts a new KEK for what comes after and leaves stored items as they are (same KEK, same
+    DEK). `rotate-keys --relock` also seals stored messages, titles and file messages again with the new KEK (a
+    new DEK each) and deletes the older KEKs, in both pairing modes. A revoke changes no key."""
     registry, manager, tmp_path = env
     received: list = []
     adapter = _adapter(registry, monkeypatch, received)
@@ -2596,7 +2616,7 @@ def test_rotation_locks_stored_items_again_and_retires_the_old_key(env, monkeypa
         base = f"https://127.0.0.1:{adapter.port}"
         client = lambda: httpx.AsyncClient(base_url=base, timeout=10, verify=False)  # noqa: E731
         try:
-            async with client() as h1, client() as h2, client() as h3, client() as h4:
+            async with client() as h1, client() as h2, client() as h3, client() as h4, client() as h5:
                 first = App(h1, crypto, caps=None)  # P-256, paired before the rotation
                 assert (await first.pair(_pair_code(manager, capsys), "first")).status_code == 200
                 first_pq = App(h2, crypto, caps=pq_caps)  # post-quantum, paired before the rotation
@@ -2614,19 +2634,34 @@ def test_rotation_locks_stored_items_again_and_retires_the_old_key(env, monkeypa
                 page = f"/v1/p/default/conversations/{conv}/messages"
                 before = (await h1.get(page)).json()["messages"]
                 assert {m["enc"]["kek"] for m in before} == {old_id}
-
-                capsys.readouterr()
-                _cli(manager, izmir_cmd="rotate-keys")
-                said = capsys.readouterr().out
-                assert "locked again with the new key" in said and "never deleted" in said, said
                 keyring = adapter._keys.keyring
-                ids = keyring.ids()
-                assert len(ids) == 1 and ids[0] != old_id  # the old KEK is not handed out any more
-                assert adapter._store.kek_ids_in_use() == {ids[0]}
-                # It stays on this machine (a backup from before the rotation still opens), but nothing new is
-                # accepted under it: a device that has not heard of the rotation is told to fetch the keys.
-                assert keyring.retired() == [old_id]
-                refused = await first.send("default", conv, "sealed with the old key", follow_keys=False)
+
+                def status() -> str:
+                    """The `status` line about the encryption keys."""
+                    capsys.readouterr()
+                    _cli(manager, izmir_cmd="status")
+                    return next(l for l in capsys.readouterr().out.splitlines() if l.startswith("Encryption keys:"))
+
+                assert "1 (new and stored messages use it)" in status()
+
+                # 1. A rotation without the parameter: a new KEK, and nothing stored is touched.
+                capsys.readouterr()
+                _cli(manager, izmir_cmd="rotate-keys", relock=False)
+                said = capsys.readouterr().out
+                assert "Stored ones keep the key they have" in said and "rotate-keys --relock" in said, said
+                assert "encrypted again" not in said and "deleted." not in said
+                mid_id = keyring.current()[0]
+                # The old KEK is still handed out, because the stored items are locked with it.
+                assert mid_id != old_id and keyring.ids() == [old_id, mid_id] and keyring.older() == [old_id]
+                assert adapter._store.kek_ids_in_use() == {old_id}
+                unchanged = (await h1.get(page)).json()["messages"]
+                assert [m["enc"] for m in unchanged] == [m["enc"] for m in before]  # the same KEK id, DEK and content
+                told = (await h1.get("/v1/p/default/sync", params={"cursor": 0, "wait": 0})).json()["events"]
+                assert [e["data"] for e in told if e["kind"] == "keys"] == [{"kek": mid_id}]  # "fetch the KEKs"
+                assert "2: the newest for new messages, 1 older one(s) kept for stored messages" in status()
+                # Nothing new is accepted under the older KEK: a device that has not heard of the rotation is told
+                # to fetch the keys, for a message and for a title.
+                refused = await first.send("default", conv, "after the rotation", follow_keys=False)
                 assert first.current == old_id and refused.status_code == 409
                 assert refused.json()["error"]["code"] == "old_key" and len(received) == 2
                 title = first.c.seal_envelope(old_id, first.keks[old_id], b"New name",
@@ -2635,76 +2670,108 @@ def test_rotation_locks_stored_items_again_and_retires_the_old_key(env, monkeypa
                 assert renamed.status_code == 409 and renamed.json()["error"]["code"] == "old_key"
                 # Every sync answer names the current KEK, so the app knows before it sends anything.
                 for params in ({"cursor": -1}, {"cursor": 0, "wait": 0}):
-                    assert (await h1.get("/v1/p/default/sync", params=params)).json()["kek"] == ids[0]
-                # The app's send fetches the keys after the refusal and sends once more.
-                sent = await first.send("default", conv, "sealed with the old key")
-                assert sent.status_code == 200 and first.current == ids[0]
-                assert sent.json()["message"]["enc"]["kek"] == ids[0]
+                    assert (await h1.get("/v1/p/default/sync", params=params)).json()["kek"] == mid_id
+                # The app's send fetches the keys after the refusal and sends once more, under the new KEK.
+                sent = await first.send("default", conv, "after the rotation")
+                assert sent.status_code == 200 and first.current == mid_id
+                assert sent.json()["message"]["enc"]["kek"] == mid_id and set(first.keks) == {old_id, mid_id}
                 await _wait_for(lambda: len(received) == 3)
+                # Stored items now name two KEKs: the earlier ones theirs, the new one the new KEK.
+                assert adapter._store.kek_ids_in_use() == {old_id, mid_id}
+                # A device paired after the rotation gets both KEKs and reads everything, old and new.
+                between = App(h3, crypto, caps=None)
+                assert (await between.pair(_pair_code(manager, capsys), "between")).status_code == 200
+                assert set(between.keks) == {old_id, mid_id} and between.current == mid_id
+                events = (await between.sync("default"))["events"]
+                assert [e["data"]["body"].get("text") for e in events if e["kind"] == "message"
+                        and e["data"]["type"] == "text"] == ["before the rotation", "after the rotation"]
+                # A device paired before reads the new message once it fetched the keys.
+                last = next(m for m in (await h2.get(page)).json()["messages"] if m["enc"]["kek"] == mid_id)
+                with pytest.raises(crypto.CryptoError):
+                    first_pq.open_message(last)  # this app has not fetched the new KEK yet
+                await first_pq.refresh_keys()
+                assert first_pq.open_message(last)["body"]["text"] == "after the rotation"
 
-                # Devices paired after the rotation hold only the current KEK and read everything old.
-                for http, caps in ((h3, None), (h4, pq_caps)):
+                # 2. A rotation with --relock: a new KEK, everything stored sealed again, the older KEKs deleted.
+                with_two = (await h1.get(page)).json()["messages"]
+                capsys.readouterr()
+                _cli(manager, izmir_cmd="rotate-keys", relock=True)
+                said = capsys.readouterr().out
+                assert "encrypted again with the new key" in said and "2 older key(s) were deleted" in said, said
+                assert "chats.db from before this command no longer opens" in said and "were kept" not in said
+                new_id = keyring.current()[0]
+                assert new_id not in (old_id, mid_id) and keyring.ids() == [new_id] and keyring.older() == []
+                assert keyring.get(old_id) is None and keyring.get(mid_id) is None  # deleted, not only unused
+                assert adapter._store.kek_ids_in_use() == {new_id}
+                assert "1 (new and stored messages use it)" in status()
+                # A message sealed with a deleted KEK is refused like any old one; the app fetches and sends again.
+                refused = await first.send("default", conv, "after the relock", follow_keys=False)
+                assert refused.status_code == 409 and refused.json()["error"]["code"] == "old_key"
+                sent = await first.send("default", conv, "after the relock")
+                assert sent.status_code == 200 and sent.json()["message"]["enc"]["kek"] == new_id
+                await _wait_for(lambda: len(received) == 4)
+                texts = ["before the rotation", "after the rotation", "after the relock"]
+
+                # Devices paired after it hold only the current KEK and read everything old.
+                for http, caps in ((h4, None), (h5, pq_caps)):
                     late = App(http, crypto, caps=caps)
                     assert (await late.pair(_pair_code(manager, capsys), "late")).status_code == 200
-                    assert set(late.keks) == {ids[0]}
+                    assert set(late.keks) == {new_id}
                     events = (await late.sync("default"))["events"]
                     assert [e["data"]["body"].get("text") for e in events if e["kind"] == "message"
-                            and e["data"]["type"] == "text"] == ["before the rotation", "sealed with the old key"]
-                    assert [e["data"] for e in events if e["kind"] == "keys"] == [{"kek": ids[0]}]  # "fetch the KEKs"
+                            and e["data"]["type"] == "text"] == texts
+                    assert [e["data"] for e in events if e["kind"] == "keys"] == [{"kek": new_id}]  # "fetch the KEKs"
                     assert [e["data"]["title"] for e in events if e["kind"] == "conversation"][-1] == "Old title"
                     opened = [late.open_message(m) for m in (await http.get(page)).json()["messages"]]
                     file_body = next(m["body"] for m in opened if m["type"] == "file")
                     assert await late.download("default", file_body["file_id"], crypto.b64d(file_body["key"])) == data
                     keys = (await http.get("/v1/keys")).json()
-                    assert [k["id"] for k in keys["keys"]] == ids and ("pq" in keys) == late.pq
+                    assert [k["id"] for k in keys["keys"]] == [new_id] and ("pq" in keys) == late.pq
 
-                # Whoever holds only the old KEK (a phone revoked later, say) cannot unlock what is delivered now.
+                # Whoever holds only the older KEKs (a revoked phone, say) cannot unlock what is delivered now.
                 after = (await h1.get(page)).json()["messages"]
-                assert {m["enc"]["kek"] for m in after} == {ids[0]}
+                assert {m["enc"]["kek"] for m in after} == {new_id}
                 for m in after:
-                    assert m["enc"]["dek"] not in {b["enc"]["dek"] for b in before}  # a new DEK, not the old one
-                    for kek_id in (old_id, ids[0]):
+                    assert m["enc"]["dek"] not in {b["enc"]["dek"] for b in with_two}  # a new DEK, not the old one
+                    for kek_id in (old_id, new_id):
                         body_aad, dek_aad = crypto.msg_aad(m["conversation_id"], m["id"], m["sender"], m["type"], kek_id)
                         with pytest.raises(Exception):
                             crypto.unseal(old_kek, crypto.b64d(m["enc"]["dek"]), dek_aad)
                     with pytest.raises(crypto.CryptoError):
                         first_pq.open_message(m)  # this app has not fetched the new KEK yet
-                # Devices paired before fetch the new KEK and go on; they keep the old one for their own cache.
-                for app in (first, first_pq):
+                # Devices paired before fetch the new KEK and go on; they keep the older ones for their own cache.
+                for app in (first, first_pq, between):
                     await app.refresh_keys()
-                    assert set(app.keks) == {old_id, ids[0]} and app.current == ids[0]
-                    assert "before the rotation" in [app.open_message(m)["body"].get("text") for m in after]
+                    assert {old_id, new_id} <= set(app.keks) and app.current == new_id
+                    assert sorted(app.open_message(m)["body"].get("text") for m in after
+                                  if m["type"] == "text") == sorted(texts)  # the page lists the newest first
                     assert app.open_message(before[0])  # an envelope cached before the rotation still opens
-                # Every paired device has the new KEK now. The old one is still kept: no KEK is ever deleted.
-                assert keyring.retired() == [old_id] and keyring.get(old_id) == old_kek
-                assert [k["id"] for k in (await h1.get("/v1/keys")).json()["keys"]] == ids  # and never handed out
-                _cli(manager, izmir_cmd="status")
-                assert "1 handed out to paired devices; 1 retired key(s) kept" in capsys.readouterr().out
+                assert [k["id"] for k in (await h1.get("/v1/keys")).json()["keys"]] == [new_id]
+                assert [c["title"] for c in await first.conversations("default")] == ["Old title"]
 
-                # Revoking a device does the same.
+                # 3. Revoking a device changes no key: no new KEK, nothing stored is touched.
+                stored = [m["enc"] for m in (await h1.get(page)).json()["messages"]]
                 capsys.readouterr()
                 _cli(manager, izmir_cmd="revoke", device_id=first_pq.device_id[:8])
                 said = capsys.readouterr().out
-                assert "Revoked 1 device(s)" in said and "no longer handed out" in said, said
-                newest = keyring.ids()
-                assert len(newest) == 1 and newest[0] not in (old_id, ids[0])
-                assert keyring.retired() == [old_id] + ids
+                assert "Revoked 1 device(s)" in said and "No encryption key changed" in said, said
+                assert "rotate-keys --relock" in said
+                assert keyring.current()[0] == new_id and keyring.ids() == [new_id]
                 assert (await h2.get(page)).status_code == 401
                 await first.refresh_keys()
-                assert {first.open_message(m)["enc"]["kek"] for m in (await h1.get(page)).json()["messages"]} == set(newest)
-                assert [c["title"] for c in await first.conversations("default")] == ["Old title"]
-                for http in (h3, h4):
-                    assert [k["id"] for k in (await http.get("/v1/keys")).json()["keys"]] == newest
-                assert keyring.retired() == [old_id] + ids  # still all there after every device fetched
+                assert first.current == new_id
+                assert [m["enc"] for m in (await h1.get(page)).json()["messages"]] == stored
+                assert (await first.send("default", conv, "after the revoke")).status_code == 200
         finally:
             await adapter.disconnect()
 
     asyncio.run(flow())
 
 
-def test_interrupted_relock_loses_nothing_and_keys_are_retired_only_when_unused(env, monkeypatch):
+def test_interrupted_relock_loses_nothing_and_keys_are_deleted_only_when_unused(env, monkeypatch):
     """A re-lock that stops part-way leaves every item readable and keeps the old KEK; the next run finishes it.
-    A KEK that any profile's item still names (here: one that cannot be opened) is never deleted."""
+    A KEK that any profile's item still names (here: one that cannot be opened, then one whose KEK id cannot be
+    read) is never deleted. Once nothing names it, it is deleted for good."""
     import sqlite3
     store_mod = sys.modules[next(m for m in sys.modules if m.endswith("izmir.store"))]
     home = Path(os.environ["HERMES_HOME"])
@@ -2730,7 +2797,7 @@ def test_interrupted_relock_loses_nothing_and_keys_are_retired_only_when_unused(
         backup = home / "backup-chats.db"  # a backup of chats.db from before the rotation
         shutil.copy(main.path, backup)
         new_id = devices.keyring.rotate()
-        assert not devices.keyring.retire(new_id)  # the current KEK is never retired
+        assert not devices.keyring.delete(new_id) and devices.keyring.current()[0] == new_id  # never the current one
 
         # The process dies after four items.
         seal, calls = store_mod.Store._seal_body, []
@@ -2758,34 +2825,50 @@ def test_interrupted_relock_loses_nothing_and_keys_are_retired_only_when_unused(
         raw.execute("UPDATE messages SET body = ? WHERE id = 'm2'", (json.dumps(broken),))
         raw.commit()
         done = store_mod.relock_all(devices)
-        assert done["unreadable"] == 1 and done["retired"] == 0 and done["kept"] == 1, done
+        assert done["unreadable"] == 1 and done["deleted"] == 0 and done["kept"] == 1, done
         assert devices.keyring.ids() == [old_id, new_id]
         assert main.kek_ids_in_use() == {new_id} and work.kek_ids_in_use() == {old_id, new_id}
         assert everything(main) == plain_before[0]
 
-        # The item is whole again: the next run locks it with the current KEK and the old KEK goes.
+        # The same item names no KEK at all: which KEK it needs is unknown, so again none is deleted.
+        nameless = {k: v for k, v in json.loads(env_text).items() if k != "kek"}
+        raw.execute("UPDATE messages SET body = ? WHERE id = 'm2'", (json.dumps(nameless),))
+        raw.commit()
+        done = store_mod.relock_all(devices)
+        assert done["deleted"] == 0 and done["kept"] == 1 and devices.keyring.ids() == [old_id, new_id], done
+        assert work.kek_ids_in_use() == {"?", new_id} and devices.keyring.get(old_id) is not None
+
+        # The item is whole again: the next run locks it with the current KEK and the old KEK is deleted. So is a
+        # KEK that an earlier version had marked as retired (kept, not handed out).
         raw.execute("UPDATE messages SET body = ? WHERE id = 'm2'", (env_text,))
         raw.commit()
         raw.close()
+        devices._db.execute("INSERT INTO keks (id, wrapped, created, retired) VALUES ('fromearlier', x'00', 1, 2)")
+        assert devices.keyring.ids() == [old_id, new_id] and devices.keyring.older() == ["fromearlier", old_id]
         done = store_mod.relock_all(devices)
-        assert done == {"relocked": 1, "unreadable": 0, "retired": 1, "kept": 0}, done
-        assert devices.keyring.ids() == [new_id] and devices.keyring.retired() == [old_id]  # retired, not deleted
+        assert done == {"relocked": 1, "unreadable": 0, "deleted": 2, "kept": 0}, done
+        assert devices.keyring.ids() == [new_id] and devices.keyring.older() == []
+        assert devices.keyring.get(old_id) is None
+        assert [r[0] for r in devices._db.execute("SELECT id FROM keks")] == [new_id]  # the rows are gone
+        again = store_mod.devices_store()  # another process (the gateway) does not find it either
+        try:
+            assert again.keyring.get(old_id) is None and again.keyring.current()[0] == new_id
+        finally:
+            again.close()
         for store in (main, work):  # one event tells apps to fetch the KEKs
             assert [e["data"] for e in store.events_after(0) if e["kind"] == "keys"] == [{"kek": new_id}]
         assert [everything(main), everything(work)] == plain_before
-        assert store_mod.relock_all(devices) == {"relocked": 0, "unreadable": 0, "retired": 0, "kept": 0}
-        assert devices.keyring.get(old_id) is not None
-        # The backup from before the rotation still opens with the current deployment.db, and a re-lock of it works.
+        assert store_mod.relock_all(devices) == {"relocked": 0, "unreadable": 0, "deleted": 0, "kept": 0}
+        # The backup from before the re-lock no longer opens: its KEK is deleted (said by the command and the docs).
         (home / "restored").mkdir()
         shutil.copy(backup, home / "restored" / "chats.db")
         restored = store_mod.Store(home / "restored" / "chats.db", keyring=devices.keyring)
         try:
-            assert restored.kek_ids_in_use() == {old_id} and everything(restored) == plain_before[0]
-            assert restored.relock() == (20, 0) and restored.kek_ids_in_use() == {new_id}
-            assert everything(restored) == plain_before[0]
+            assert restored.kek_ids_in_use() == {old_id}
+            assert restored.relock() == (0, 20) and restored.kek_ids_in_use() == {old_id}  # nothing opens
         finally:
             restored.close()
-        # While KEKs are counted and retired (the key lock held alone), no item can be sealed: a writer waits.
+        # While KEKs are counted and deleted (the key lock held alone), no item can be sealed: a writer waits.
         import threading
         writer = threading.Thread(target=lambda: main.add_message("late", "c1", "user", "text", {"text": "late"}, "sent"))
         with store_mod.KeyUse(devices.keyring.folder).hold(alone=True):
@@ -2881,17 +2964,18 @@ def test_setting_that_refuses_ecc_only_phones(env, monkeypatch, capsys, caplog):
                 assert "will stop working" in out and "Nothing changed" in out and store.ecc_only_allowed()
                 assert (await h1.get("/v1/profiles")).status_code == 200
 
-                # c. Confirmed: both ECC-only phones are revoked, a new KEK starts, the post-quantum phone goes on.
+                # c. Confirmed: both ECC-only phones are revoked, no key changes, the post-quantum phone goes on.
                 asked, out = ask("n", "y")
-                assert "Revoked 2 device(s)" in out and "locked again with the new key" in out
+                assert "Revoked 2 device(s)" in out and "No encryption key changed" in out
+                assert "travelled under P-256 alone" in out and "rotate-keys --relock" in out
                 assert "Only phones with post-quantum cryptography (PQC) can pair now" in out
                 assert not store.ecc_only_allowed()
                 assert json.loads((store.deployment_dir() / "config.json").read_text())["allow_ecc_only_phones"] is False
                 assert (await h1.get("/v1/profiles")).status_code == 401
                 assert (await h2.get("/v1/profiles")).status_code == 401
                 assert adapter._keys.ecc_only_devices() == []
-                assert adapter._keys.keyring.current()[0] != kek_before
-                assert adapter._store.kek_ids_in_use() == {adapter._keys.keyring.current()[0]}
+                assert adapter._keys.keyring.current()[0] == kek_before  # a revoke changes no key
+                assert adapter._store.kek_ids_in_use() == {kek_before}
                 await modern.refresh_keys()
                 texts = [e["data"]["body"]["text"] for e in (await modern.sync("default"))["events"]
                          if e["kind"] == "message"]
@@ -3060,7 +3144,7 @@ def test_ecc_only_phones_are_refused_by_default(env, monkeypatch, capsys):
         for name in ("extra-1", "extra-2"):
             extra = devices.redeem_pair_code(devices.new_pair_code(), name)
             devices.set_device_keys(extra, bytes(row["agree_public"]), bytes(row["sign_public"]))
-        keys_before = len(devices.keyring.ids()) + len(devices.keyring.retired())
+        key_before, keys_before = devices.keyring.current()[0], len(devices.keyring.ids())
     finally:
         devices.close()
     setup = dict(izmir_cmd="setup", port=None, host=None, name="", app_address=None)
@@ -3069,11 +3153,11 @@ def test_ecc_only_phones_are_refused_by_default(env, monkeypatch, capsys):
     assert "these phones stay paired; new ones are refused" in capsys.readouterr().out
     _cli(manager, **setup, yes=True, ecc_only_phones=False)
     out = capsys.readouterr().out
-    assert "Revoked 3 device(s); a new encryption key was started." in out
+    assert "Revoked 3 device(s)." in out and "No encryption key changed" in out and "rotate-keys --relock" in out
     devices = store.devices_store()
     try:
         assert devices.ecc_only_devices() == []
-        assert len(devices.keyring.ids()) + len(devices.keyring.retired()) == keys_before + 1
+        assert devices.keyring.current()[0] == key_before and len(devices.keyring.ids()) == keys_before
     finally:
         devices.close()
     _cli(manager, izmir_cmd="devices")
@@ -3182,8 +3266,8 @@ def test_pairing_code_works_once_and_not_after_it_expires(env, monkeypatch, caps
 
 
 def test_a_device_revokes_its_own_entry(env, monkeypatch, capsys):
-    """After pairing again, an app revokes its old entry itself: that entry is refused from then on, a new KEK
-    starts and what is stored is locked again with it, and the new entry reads everything."""
+    """After pairing again, an app revokes its old entry itself: that entry is refused from then on and nothing
+    else changes (no new KEK, nothing stored is touched); the new entry reads everything."""
     registry, manager, _ = env
     adapter = _adapter(registry, monkeypatch, [])
     crypto = _crypto(adapter)
@@ -3204,9 +3288,9 @@ def test_a_device_revokes_its_own_entry(env, monkeypatch, capsys):
                 again = await h1.delete("/v1/device")
                 assert again.status_code == 401 and again.json()["error"]["device"] == old.device_id
                 assert (await h1.get("/v1/profiles")).status_code == 401
-                await asyncio.wait(set(adapter._hub._relocks) or {asyncio.sleep(0)})  # the re-lock in the background
+                # Only the entry changed: no new KEK, and nothing stored was touched.
                 await new.refresh_keys()
-                assert new.current != kek_before
+                assert new.current == kek_before and adapter._keys.keyring.ids() == [kek_before]
                 events = (await new.sync("default"))["events"]
                 stored = [e["data"] for e in events if e["kind"] == "message" and e["data"]["type"] == "text"]
                 assert [m["body"]["text"] for m in stored] == ["before pairing again"]
@@ -3273,25 +3357,37 @@ def test_pairing_again_and_revoking_the_old_device(env, monkeypatch, capsys, pos
                            await h1.delete(f"/v1/p/default/conversations/{conv}")]
                 assert [r.status_code for r in refused] == [401] * len(refused)
                 assert all(r.json()["error"]["code"] == "unauthorized" for r in refused)
-                # The new device goes on: a new KEK, and everything stored is delivered under it.
+                # The revoke changed no key: the new device goes on with the same KEK, which the revoked device
+                # also holds. Nothing stored was touched.
                 await new.refresh_keys()
-                assert new.current != kek_before
+                assert new.current == kek_before and adapter._keys.keyring.ids() == [kek_before]
                 assert (await new.send("default", conv, "after the revoke")).status_code == 200
-                delivered = [e["data"] for e in (await new.http.get("/v1/p/default/sync", params={"cursor": 0, "wait": 0}))
-                             .json()["events"] if e["kind"] == "message" and e["data"]["conversation_id"] == conv]
-                assert delivered and all(m["enc"]["kek"] == new.current for m in delivered)
-                # What the revoked device holds opens none of it.
-                assert new.current not in old.keks
-                for m in delivered:
+
+                async def delivered() -> list:
+                    """The conversation's messages as Izmir delivers them now (sealed)."""
+                    events = (await new.http.get("/v1/p/default/sync", params={"cursor": 0, "wait": 0})).json()["events"]
+                    return [e["data"] for e in events if e["kind"] == "message" and e["data"]["conversation_id"] == conv]
+
+                assert {m["enc"]["kek"] for m in await delivered()} == {kek_before}
+                # For a lost or stolen phone: `rotate-keys --relock`. Everything stored, also what was written
+                # after the revoke, is under a KEK that phone never gets, and the KEK it holds is deleted.
+                _cli(manager, izmir_cmd="rotate-keys", relock=True)
+                assert "1 older key(s) were deleted" in capsys.readouterr().out
+                await new.refresh_keys()
+                assert new.current != kek_before and new.current not in old.keks
+                assert adapter._keys.keyring.ids() == [new.current] and adapter._keys.keyring.get(kek_before) is None
+                sealed = await delivered()
+                assert sealed and all(m["enc"]["kek"] == new.current for m in sealed)
+                for m in sealed:
                     with pytest.raises(crypto.CryptoError):
                         old.open_message(m)
                 assert (await texts(new))[:2] == ["before pairing again", "old pairing still works"]
                 assert "after the revoke" in await texts(new) and "from a revoked device" not in await texts(new)
                 assert await new.download("default", file_id, file_key) == b"an old file"
-                # A device paired after the revoke reads the old messages too, and never gets the old KEK's use.
+                # A device paired after that reads the old messages too, with the current KEK only.
                 later = App(h3, crypto, caps=caps)
                 assert (await later.pair(_pair_code(manager, capsys), "tablet")).status_code == 200
-                assert later.current == new.current and await texts(later) == await texts(new)
+                assert set(later.keks) == {new.current} and await texts(later) == await texts(new)
                 # The revoked phone can come back only with a new code.
                 again = App(h1, crypto, caps=caps)
                 h1.auth = None

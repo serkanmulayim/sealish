@@ -10,7 +10,7 @@
 
 [Tailscale](https://tailscale.com) puts the phone and the Hermes machine on one private network (a tailnet), so the
 phone reaches Izmir from anywhere, and only your tailnet can reach it. Content is then encrypted three times:
-Tailscale's tunnel, HTTPS, and Izmir's end-to-end encryption. The first two rest on elliptic-curve cryptography;
+Tailscale's tunnel, HTTPS, and Izmir's own encryption layer. The first two rest on elliptic-curve cryptography;
 against an attacker who can break it, only the third counts
 ([security](security.md#26-an-attacker-who-can-break-elliptic-curve-cryptography)).
 
