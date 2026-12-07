@@ -13,14 +13,14 @@
 
 ## 1. Overview
 
-- Every request travels over HTTPS; Izmir accepts TLS 1.3 only. Izmir's certificate is self-signed; apps trust exactly the one whose SHA-256
+- Every request travels over HTTPS; Sealish accepts TLS 1.3 only. Sealish's certificate is self-signed; apps trust exactly the one whose SHA-256
   is in the pairing QR (pinning), with no certificate authority or host name check. On the
   [HTTPS proxy route](setup.md#2-setup), flagged in the QR, HTTPS ends at the proxy and apps
   check its certificate against public certificate authorities and the host name instead (the proxy's settings
   decide the TLS version towards the app).
 - Inside HTTPS, message bodies, conversation titles and files are encrypted a second time, between
-  the app and Izmir ([section 3](#3-encryption)).
-- Every request after pairing is signed by keys of the phone ([where they are kept](#keys-on-the-phone)), and every response by Izmir
+  the app and Sealish ([section 3](#3-encryption)).
+- Every request after pairing is signed by keys of the phone ([where they are kept](#keys-on-the-phone)), and every response by Sealish
   ([section 6](#6-signed-requests-and-responses)). No secret travels with a request.
 - Optionally, pairing also needs a passphrase that the user types in the app; it is mixed into the pairing keys
   and never sent ([passphrase](#passphrase)).
@@ -28,7 +28,7 @@
 
 ### The two modes
 
-A device pairs in one of two modes and keeps that mode until it pairs again. Izmir offers post-quantum mode in
+A device pairs in one of two modes and keeps that mode until it pairs again. Sealish offers post-quantum mode in
 every QR, and each device gets the best mode it supports. P-256 mode is refused unless a setup setting allows it
 ([ECC-only phones](setup.md#ecc-only-phones)). Message, title and file
 encryption ([section 3](#3-encryption)) is the same in both; the modes differ only in how keys are agreed and
@@ -40,8 +40,8 @@ how requests and responses are signed.
 | Key agreement | ECDH on P-256 | ECDH on P-256 **and** ML-KEM-1024; both secrets go into every derived key |
 | Signatures | ECDSA on P-256 | ECDSA on P-256 **and** ML-DSA-87, over the same string; both are checked |
 | Hash and HKDF | SHA-256 | SHA-384 |
-| Version string in AADs and signed strings | `izmir/v1` | `izmir/v2` |
-| Extra wire fields | none | `pq` objects and the `X-Izmir-Signature-PQ` header |
+| Version string in AADs and signed strings | `ssmp/v1` | `ssmp/v2` |
+| Extra wire fields | none | `pq` objects and the `X-SSMP-Signature-PQ` header |
 
 Post-quantum mode is a hybrid: it adds ML-KEM-1024 (FIPS 203) and ML-DSA-87 (FIPS 204) to the P-256 steps and
 removes none of them, so an attacker has to break both families. Each section below describes P-256 mode first
@@ -51,33 +51,33 @@ Rules that hold across the modes:
 
 - A P-256 pairing is refused unless the setup setting
   [allows ECC-only phones](setup.md#ecc-only-phones). A device paired in P-256 mode before keeps working until it
-  is revoked. `hermes izmir devices` and the app's Settings show each device's mode; `pair`, `devices` and
+  is revoked. `hermes sealish devices` and the app's Settings show each device's mode; `pair`, `devices` and
   `status` name the P-256 devices in a warning.
 - A device paired in post-quantum mode is never accepted or served in P-256 mode.
 - A device paired in P-256 mode stays in it until it pairs again.
 - A Hermes whose Python cannot do ML-KEM or ML-DSA (its `cryptography` needs OpenSSL 3.5 or newer) has P-256
   mode only: the QR has no fingerprint, and no phone can pair unless the setup setting allows ECC-only phones.
-  `hermes izmir status`, `pair` and the log say why.
+  `hermes sealish status`, `pair` and the log say why.
 
 ## 2. Keys
 
 All encryption is AES-256-GCM. In [P-256 mode](#the-two-modes) all public-key operations use the P-256 elliptic
-curve (ECDH for key agreement, ECDSA with SHA-256 for signatures), and HKDF is HKDF-SHA256 with salt `izmir/v1`
-and a 32-byte output. These keys exist in both modes. "Held by Izmir" means a file in Izmir's data folder
-(`plugin-data/izmir`) on the machine that runs Hermes; "held by the app" means on the phone.
+curve (ECDH for key agreement, ECDSA with SHA-256 for signatures), and HKDF is HKDF-SHA256 with salt `ssmp/v1`
+and a 32-byte output. These keys exist in both modes. "Held by Sealish" means a file in Sealish's data folder
+(`plugin-data/sealish`) on the machine that runs Hermes; "held by the app" means on the phone.
 
 | Key | Type | Held by | Purpose |
 |---|---|---|---|
-| **Pairing key** | P-256 key pair, long-term | Izmir (`server_key.pem`); its **public** half is `k` in the QR | Authenticates Izmir during pairing; signs every response |
-| **Agreement key** | P-256 key pair, long-term, one per app | The app ([on the phone](#keys-on-the-phone)); Izmir keeps the **public** half | Receives KEKs |
-| **Signing key** | P-256 key pair, long-term, one per app | The app ([on the phone](#keys-on-the-phone)); Izmir keeps the **public** half | Signs every request |
-| **KEK** (key encryption key) | 256-bit random key | Izmir (sealed with the master key) and every paired app | Wraps DEKs. The newest is used for new items; the older ones stay for the stored items until a [relock](revoke-rotate-relock.md#4-relock) deletes them ([rotation](#7-key-rotation)); each has a 16-hex-character id |
+| **Pairing key** | P-256 key pair, long-term | Sealish (`server_key.pem`); its **public** half is `k` in the QR | Authenticates Sealish during pairing; signs every response |
+| **Agreement key** | P-256 key pair, long-term, one per app | The app ([on the phone](#keys-on-the-phone)); Sealish keeps the **public** half | Receives KEKs |
+| **Signing key** | P-256 key pair, long-term, one per app | The app ([on the phone](#keys-on-the-phone)); Sealish keeps the **public** half | Signs every request |
+| **KEK** (key encryption key) | 256-bit random key | Sealish (sealed with the master key) and every paired app | Wraps DEKs. The newest is used for new items; the older ones stay for the stored items until a [relock](revoke-rotate-relock.md#4-relock) deletes them ([rotation](#7-key-rotation)); each has a 16-hex-character id |
 | **DEK** (data encryption key) | 256-bit random key, one per message or title | Inside each envelope, wrapped with a KEK | Encrypts one message body or title |
 | **File key** | 256-bit random key, one per file | Inside the encrypted message that announces the file | Encrypts one file |
-| **Master key** | 256-bit random key | Izmir only (`master.key`); it is never sent anywhere | Seals the KEKs stored in `deployment.db` |
-| **TLS certificate** | Self-signed certificate with a P-256 key | Izmir (`tls.pem`); the SHA-256 of the certificate is `t` in the QR | HTTPS for every request ([overview](#1-overview)) |
-| **Passphrase key** `p` | 256-bit key derived from the pairing passphrase, when one is set | Izmir (`passphrase.json`, with its salt); the app derives it at pairing and does not keep it | Mixed into the pairing keys; the token of the unsigned requests ([passphrase](#passphrase)) |
-| **One-time keys** `e`, `s`, `x` | P-256 key pairs, used once | `e`: the app; `s`, `x`: Izmir. The private half is discarded after one use; the **public** half travels as `epk` | Pairing (`e`, `s`) and KEK delivery (`x`) |
+| **Master key** | 256-bit random key | Sealish only (`master.key`); it is never sent anywhere | Seals the KEKs stored in `deployment.db` |
+| **TLS certificate** | Self-signed certificate with a P-256 key | Sealish (`tls.pem`); the SHA-256 of the certificate is `t` in the QR | HTTPS for every request ([overview](#1-overview)) |
+| **Passphrase key** `p` | 256-bit key derived from the pairing passphrase, when one is set | Sealish (`passphrase.json`, with its salt); the app derives it at pairing and does not keep it | Mixed into the pairing keys; the token of the unsigned requests ([passphrase](#passphrase)) |
+| **One-time keys** `e`, `s`, `x` | P-256 key pairs, used once | `e`: the app; `s`, `x`: Sealish. The private half is discarded after one use; the **public** half travels as `epk` | Pairing (`e`, `s`) and KEK delivery (`x`) |
 
 The private halves of the agreement and signing keys never leave the phone's key store
 ([keys on the phone](#keys-on-the-phone)).
@@ -87,7 +87,7 @@ and signing keys; the other keys are the same in both modes.
 ### Keys in post-quantum mode
 
 [Post-quantum mode](#the-two-modes) keeps every key above and adds the keys below. Its HKDF is HKDF-SHA384 with
-salt `izmir/v2` and a 32-byte output. ML-KEM is a key encapsulation mechanism: **encapsulating** to a public key
+salt `ssmp/v2` and a 32-byte output. ML-KEM is a key encapsulation mechanism: **encapsulating** to a public key
 gives a 32-byte secret and a ciphertext, and only the private key gets the same secret back from the ciphertext
 (**decapsulating**).
 
@@ -96,10 +96,10 @@ instead of it.
 
 | Key | Type | Used together with | Held by | Purpose |
 |---|---|---|---|---|
-| **Izmir's ML-KEM key** | ML-KEM-1024 key pair, long-term | Pairing key | Izmir (`server_mlkem.key`); public half from `GET /v1/pq-keys` | Second secret of the pairing request |
-| **Izmir's ML-DSA key** | ML-DSA-87 key pair, long-term | Pairing key | Izmir (`server_mldsa.key`); public half from `GET /v1/pq-keys` | Second signature on every response to a post-quantum device |
-| **Device ML-KEM key** | ML-KEM-1024 key pair, long-term, one per app | Agreement key | The app ([on the phone](#keys-on-the-phone)); Izmir keeps the **public** half | Second secret of every KEK delivery |
-| **Device ML-DSA key** | ML-DSA-87 key pair, long-term, one per app | Signing key | The app ([on the phone](#keys-on-the-phone)); Izmir keeps the **public** half | Second signature on every request |
+| **Sealish's ML-KEM key** | ML-KEM-1024 key pair, long-term | Pairing key | Sealish (`server_mlkem.key`); public half from `GET /v1/pq-keys` | Second secret of the pairing request |
+| **Sealish's ML-DSA key** | ML-DSA-87 key pair, long-term | Pairing key | Sealish (`server_mldsa.key`); public half from `GET /v1/pq-keys` | Second signature on every response to a post-quantum device |
+| **Device ML-KEM key** | ML-KEM-1024 key pair, long-term, one per app | Agreement key | The app ([on the phone](#keys-on-the-phone)); Sealish keeps the **public** half | Second secret of every KEK delivery |
+| **Device ML-DSA key** | ML-DSA-87 key pair, long-term, one per app | Signing key | The app ([on the phone](#keys-on-the-phone)); Sealish keeps the **public** half | Second signature on every request |
 | **One-time ML-KEM key** `m` | ML-KEM-1024 key pair, used once | One-time keys `e` and `s` | The app; the public half travels as `pq.epk` | Second secret of the pairing response |
 
 ### Keys on the phone
@@ -124,7 +124,7 @@ under the Hermes, says where each key of that pairing is. A Simulator or emulato
 are software keys.
 
 Public key sizes: ML-KEM-1024 1568 bytes (ciphertext 1568 bytes), ML-DSA-87 2592 bytes (signature 4627 bytes).
-The QR carries a 48-byte **fingerprint** of Izmir's two keys instead of the keys:
+The QR carries a 48-byte **fingerprint** of Sealish's two keys instead of the keys:
 `SHA-384(ML-KEM public key ‖ ML-DSA public key)`.
 
 The diagram shows what each key does. The keys marked "post-quantum mode" are used together with the P-256 key
@@ -132,34 +132,34 @@ next to them, never instead of it.
 
 ```mermaid
 flowchart LR
-    M["Master key<br/>(Izmir only)"] -- "seals at rest" --> K["KEKs"]
+    M["Master key<br/>(Sealish only)"] -- "seals at rest" --> K["KEKs"]
     A["Agreement key, P-256<br/>(app key store)"] -- "receives" --> K
     AK["Device ML-KEM key<br/>(post-quantum mode)"] -- "receives, together with<br/>the agreement key" --> K
     K -- "wraps" --> E["DEK / file key<br/>(one per item)"]
     E -- "encrypts" --> C["Message body, title, file"]
     S["Signing key, P-256<br/>(app key store)"] -- "signs" --> Q["Every request"]
     SD["Device ML-DSA key<br/>(post-quantum mode)"] -- "also signs" --> Q
-    P["Pairing key, P-256<br/>(Izmir)"] -- "signs" --> R["Every response"]
-    PD["Izmir's ML-DSA key<br/>(post-quantum mode)"] -- "also signs" --> R
+    P["Pairing key, P-256<br/>(Sealish)"] -- "signs" --> R["Every response"]
+    PD["Sealish's ML-DSA key<br/>(post-quantum mode)"] -- "also signs" --> R
 ```
 
 ## 3. Encryption
 
 Every encryption is **AES-256-GCM** with a 12-byte random IV and a 16-byte tag. A sealed blob is
 `IV | ciphertext | tag`, sent as base64url without padding. Every blob has an **AAD** (associated data) that binds
-it to its place. The AAD is never sent; both sides rebuild it. `izmir/v1` names the protocol and its version.
-Messages, titles and files are encrypted the same way in [both modes](#the-two-modes), with the `izmir/v1` AADs
+it to its place. The AAD is never sent; both sides rebuild it. `ssmp/v1` names the protocol and its version.
+Messages, titles and files are encrypted the same way in [both modes](#the-two-modes), with the `ssmp/v1` AADs
 below, so devices of both modes read the same stored content. Only the last row has a post-quantum form
 ([key delivery](#key-delivery-in-post-quantum-mode)).
 
 | Blob | Key | AAD |
 |---|---|---|
-| Message body | DEK | `izmir/v1\|msg\|<conversation_id>\|<message_id>\|<sender>\|<type>\|<kek_id>` |
-| DEK of a message | KEK | `izmir/v1\|dek\|<message_id>\|<kek_id>` |
-| Title | DEK | `izmir/v1\|title\|<conversation_id>\|<kek_id>` |
-| DEK of a title | KEK | `izmir/v1\|dek\|title:<conversation_id>\|<kek_id>` |
-| File chunk *i* | file key | `izmir/v1\|file\|<file_id>\|<i>\|<1 if last else 0>` |
-| KEK for one app | KEK wrap key ([section 5](#5-key-delivery)) | `izmir/v1\|kek\|<kek_id>\|<device_id>` |
+| Message body | DEK | `ssmp/v1\|msg\|<conversation_id>\|<message_id>\|<sender>\|<type>\|<kek_id>` |
+| DEK of a message | KEK | `ssmp/v1\|dek\|<message_id>\|<kek_id>` |
+| Title | DEK | `ssmp/v1\|title\|<conversation_id>\|<kek_id>` |
+| DEK of a title | KEK | `ssmp/v1\|dek\|title:<conversation_id>\|<kek_id>` |
+| File chunk *i* | file key | `ssmp/v1\|file\|<file_id>\|<i>\|<1 if last else 0>` |
+| KEK for one app | KEK wrap key ([section 5](#5-key-delivery)) | `ssmp/v1\|kek\|<kek_id>\|<device_id>` |
 
 **Envelope** (message bodies and titles): `{"v":1, "kek":"<kek_id>", "dek":"<sealed DEK>", "ct":"<sealed body>"}`.
 A message body is compact JSON ([API](api.md#3-messages)); a title is UTF-8 text.
@@ -169,7 +169,7 @@ chunks one after another (an empty file is one empty chunk). The chunk number an
 detect reordered, missing or appended chunks. The file key travels only inside the encrypted message body that
 announces the file.
 
-**Stored as sent.** Izmir keeps every message, title and file in the sealed form above and hands that same
+**Stored as sent.** Sealish keeps every message, title and file in the sealed form above and hands that same
 blob to every device. A sync that returns many messages therefore needs no encryption work, and a new device
 only needs the KEKs ([key delivery](#5-key-delivery)). Only a [relock](revoke-rotate-relock.md#4-relock) seals stored items
 again. This is the reason for encrypted storage; it does not protect against someone who holds the whole
@@ -178,13 +178,13 @@ machine ([Security](security.md#1-why-a-second-encryption-layer)).
 `sender` is `user` or `agent`; with it in the AAD, a reply sent back as the user's own message does not decrypt.
 Shared test vectors for app implementations: `tests/vectors.json` (built by `tests/vectors.py`). Its `refused` section lists inputs every implementation must refuse (changed, cut or mixed-up blobs, envelopes, files and pairing texts), and `file_sizes` lists files at the sizes where the chunk count changes.
 
-One test creates every kind of content (text of both sides, files, cards, statistics, a title) and checks that none of it is readable in Izmir's stored data or in any answer, that no key is stored in the clear, and that each sealed body opens only as its own message. Plain by design: ids, sender, type, status, times, profile and device names, and the value of a tapped card button. A received file is handed to Hermes decrypted, so Hermes's own media cache holds it readable ([Security](security.md)).
+One test creates every kind of content (text of both sides, files, cards, statistics, a title) and checks that none of it is readable in Sealish's stored data or in any answer, that no key is stored in the clear, and that each sealed body opens only as its own message. Plain by design: ids, sender, type, status, times, profile and device names, and the value of a tapped card button. A received file is handed to Hermes decrypted, so Hermes's own media cache holds it readable ([Security](security.md)).
 
 ## 4. Pairing
 
-Pairing introduces one app to one Izmir: the app learns Izmir's pairing key and certificate, Izmir learns the
+Pairing introduces one app to one Sealish: the app learns Sealish's pairing key and certificate, Sealish learns the
 app's public keys, and the app receives its `device_id` and the KEKs. One QR serves both
-[modes](#the-two-modes): Izmir does not know the phone when it shows the QR.
+[modes](#the-two-modes): Sealish does not know the phone when it shows the QR.
 
 ### Capabilities
 
@@ -195,26 +195,26 @@ out from its system version and its libraries and sends it as `caps` inside the 
 |---|---|
 | lists both capabilities, and the QR carries the fingerprint | post-quantum |
 | lists none, or sends no list (an older app version) | Refused with 403 `pq_required`; P-256 when the setup setting [allows ECC-only phones](setup.md#ecc-only-phones) |
-| lists both, but sends a P-256 request to an Izmir that has the algorithms | refused: 403 `pq_expected` (its code lost the fingerprint on the way) |
+| lists both, but sends a P-256 request to a Sealish that has the algorithms | refused: 403 `pq_expected` (its code lost the fingerprint on the way) |
 
 Nobody on the path can remove or change the list to push a capable phone down to P-256: it is inside the
 sealed box, and a post-quantum answer is bound to it through its AAD.
 
 ### The pairing QR
 
-`hermes izmir pair` prints a QR and, under it, the same content as text (`izmir1.…`). An app scans the QR or the
-text is pasted into it. The content is `izmir1.` + base64url of these bytes:
+`hermes sealish pair` prints a QR and, under it, the same content as text (`ssmp1.…`). An app scans the QR or the
+text is pasted into it. The content is `ssmp1.` + base64url of these bytes:
 
 | Bytes | Content |
 |---|---|
 | 1 | length *n* of the address (the only field whose size varies) |
 | *n* | `a`: address for apps (`host:port`, UTF-8; empty = the app asks) |
 | 9 | `c`: one-time code `XXXX-XXXX` (5 minutes, single use; a new code ends the earlier ones) |
-| 33 | `k`: Izmir's pairing **public** key, in compressed form |
-| 32 | `t`: SHA-256 of Izmir's TLS certificate (DER), which the app pins |
-| 0 or 1 | `f`: flags, present only when not 0. Bit 0: HTTPS proxy route; check the certificate against public CAs and the host of `a` instead of pinning `t`. Bit 1: pairing needs the passphrase. Bit 2: the fingerprint of Izmir's post-quantum keys follows. Any other bit: refuse the QR (it comes from a newer Izmir) |
+| 33 | `k`: Sealish's pairing **public** key, in compressed form |
+| 32 | `t`: SHA-256 of Sealish's TLS certificate (DER), which the app pins |
+| 0 or 1 | `f`: flags, present only when not 0. Bit 0: HTTPS proxy route; check the certificate against public CAs and the host of `a` instead of pinning `t`. Bit 1: pairing needs the passphrase. Bit 2: the fingerprint of Sealish's post-quantum keys follows. Any other bit: refuse the QR (it comes from a newer Sealish) |
 | 0 or 16 | salt of the passphrase, present only with bit 1 |
-| 0 or 48 | fingerprint of Izmir's post-quantum keys ([keys](#keys-in-post-quantum-mode)), present only with bit 2 |
+| 0 or 48 | fingerprint of Sealish's post-quantum keys ([keys](#keys-in-post-quantum-mode)), present only with bit 2 |
 
 Every QR carries all three: the P-256 pairing key itself, the certificate hash and the fingerprint. A capable
 phone uses all three; another phone uses the first two and ignores the third. An app build from before bit 2
@@ -225,36 +225,36 @@ refuses the QR and asks for an update. A Hermes without the algorithms prints th
 
 | Name | What it is |
 |---|---|
-| `k` | Izmir's pairing public key (from the QR); its private half stays with Izmir |
+| `k` | Sealish's pairing public key (from the QR); its private half stays with Sealish |
 | `e` | the app's one-time key pair; its private half stays in the app and is discarded after pairing |
-| `s` | Izmir's one-time key pair; its private half is discarded after the response |
+| `s` | Sealish's one-time key pair; its private half is discarded after the response |
 | `epk` | a one-time **public** key on the wire: `e`'s in the request, `s`'s in the response |
 | `es`, `ee` | shared secrets: `es = ECDH(e, k)`, `ee = ECDH(e, s)`; computed by both sides, never sent |
-| `p` | the passphrase key ([passphrase](#passphrase)); empty when Izmir has no passphrase |
-| `device_id` | Izmir's random id for this app; each paired app has its own |
+| `p` | the passphrase key ([passphrase](#passphrase)); empty when Sealish has no passphrase |
+| `device_id` | Sealish's random id for this app; each paired app has its own |
 | box | one AES-256-GCM sealed blob (`IV \| ciphertext \| tag`, base64url) |
 
 ### Steps in P-256 mode
 
-0. **On the Hermes machine**: `hermes izmir pair` creates a one-time code and prints the QR and the text.
+0. **On the Hermes machine**: `hermes sealish pair` creates a one-time code and prints the QR and the text.
 1. **The app** reads the QR (or the pasted text). It creates its agreement key and signing key in its
    key store, and a one-time key pair `e`. It computes `es = ECDH(e, k)` and sends `POST /v1/pair` over HTTPS
    pinned to `t`:
    - `epk`: `e`'s public key (uncompressed, base64url);
    - `box`: `{code, device_name, agree_key, sign_key}` (the two public keys, uncompressed, base64url), sealed
-     with `HKDF(es‖p, "pair-req")` and AAD `izmir/v1|pair|req|<epk>`. An app that knows
+     with `HKDF(es‖p, "pair-req")` and AAD `ssmp/v1|pair|req|<epk>`. An app that knows
      [capabilities](#capabilities) adds `caps` when its list is not empty.
-2. **Izmir** computes the same `es` from its pairing private key and `epk`, opens the box and redeems the code
+2. **Sealish** computes the same `es` from its pairing private key and `epk`, opens the box and redeems the code
    (an unknown, used or expired code is refused). It creates a new `device_id`, stores the two public keys under
    it, creates a one-time key pair `s`, computes `ee = ECDH(s, epk)` and responds:
    - `epk`: `s`'s public key;
    - `box`: `{device_id, current, epk, keys}` (every KEK, locked to the agreement key as in
      [key delivery](#5-key-delivery)), sealed with `HKDF(es‖ee‖p, "pair-resp")` and AAD
-     `izmir/v1|pair|resp|<app epk>|<Izmir epk>`.
+     `ssmp/v1|pair|resp|<app epk>|<Sealish epk>`.
 3. **The app** computes `ee`, opens the box, unlocks the KEKs with its agreement key and discards `e`.
 
-Only the holder of the QR can build a request Izmir accepts, because only the QR carries the one-time code
-(and, with a passphrase, the salt); `k` alone is not a secret. Only the Izmir named in the QR can read the
+Only the holder of the QR can build a request Sealish accepts, because only the QR carries the one-time code
+(and, with a passphrase, the salt); `k` alone is not a secret. Only the Sealish named in the QR can read the
 request. Without a passphrase, anyone who reaches the port can use up the
 [pairing attempts](api.md#6-errors-and-limits) of a minute, which all phones share. Whoever also knows `k` (it
 can be computed from a signed answer seen on the path) can send sealed requests with wrong codes: 5 of them end
@@ -268,8 +268,8 @@ sequenceDiagram
     autonumber
     participant U as User
     participant A as App
-    participant I as Izmir
-    U->>I: hermes izmir pair
+    participant I as Sealish
+    U->>I: hermes sealish pair
     Note over I: new one-time code (5 min)
     I-->>A: QR or text: a (address), c (code), k (pairing public key), t (certificate hash), f (flags), salt
     Note over A: create agreement key and signing key in its key store<br/>one-time key pair e, es = ECDH(e, k)<br/>p from the typed passphrase (if flagged)
@@ -284,24 +284,24 @@ sequenceDiagram
 The P-256 steps stay; these are added. More names: `ps` and `pe` are ML-KEM secrets, `m` is the app's one-time
 ML-KEM key pair, `D(…)` is the base64url SHA-384 of the values (as sent) joined with `|`.
 
-1. **The app** first downloads Izmir's two post-quantum public keys with `GET /v1/pq-keys` (unsigned), hashes
+1. **The app** first downloads Sealish's two post-quantum public keys with `GET /v1/pq-keys` (unsigned), hashes
    them and compares the result with the fingerprint from the QR. If they differ it stops with a message and
    sends nothing else. The download needs no protection: the keys are public, and a replaced key fails this
    check.
 2. **The app** also creates its ML-KEM and ML-DSA device keys and the one-time pair `m`, and encapsulates to
-   Izmir's ML-KEM key: secret `ps`, ciphertext `ct`. The request becomes
+   Sealish's ML-KEM key: secret `ps`, ciphertext `ct`. The request becomes
    `{epk, box, pq: {ct, epk: m's public key}}`. The box also carries `kem_key` and `dsa_key` (the device's two
    post-quantum public keys) and `caps` (its [capability list](#capabilities)), and is sealed with `HKDF384(es‖ps‖p, "pair-req")` and AAD
-   `izmir/v2|pair|req|<epk>|D(ct, pq.epk)`.
-3. **Izmir** decapsulates `ct` to get `ps`, opens the box, stores the four public keys and marks the device as
+   `ssmp/v2|pair|req|<epk>|D(ct, pq.epk)`.
+3. **Sealish** decapsulates `ct` to get `ps`, opens the box, stores the four public keys and marks the device as
    post-quantum. It encapsulates to `m`: secret `pe`, ciphertext `ct2`. The response becomes
    `{epk, box, pq: {ct: ct2}}`, sealed with `HKDF384(es‖ee‖ps‖pe‖p, "pair-resp")` and AAD
-   `izmir/v2|pair|resp|<app epk>|<Izmir epk>|D(ct, pq.epk, ct2, caps joined with ",")`. The KEKs inside are locked to both of the
+   `ssmp/v2|pair|resp|<app epk>|<Sealish epk>|D(ct, pq.epk, ct2, caps joined with ",")`. The KEKs inside are locked to both of the
    device's agreement keys ([key delivery](#5-key-delivery)).
-4. **The app** decapsulates `ct2` with `m` to get `pe`, opens the box, keeps Izmir's ML-DSA public key for
+4. **The app** decapsulates `ct2` with `m` to get `pe`, opens the box, keeps Sealish's ML-DSA public key for
    checking responses, and discards `e` and `m`.
 
-Reading the request needs Izmir's pairing key and its ML-KEM key; reading the response also needs the two
+Reading the request needs Sealish's pairing key and its ML-KEM key; reading the response also needs the two
 one-time keys. The mode is part of both AADs and of the salt, so a box of one mode does not open in the other.
 Removing the `pq` part or changing the box makes the request unreadable (400 `bad_pairing`), and the app opens
 only an answer made for the capability list it sent.
@@ -311,8 +311,8 @@ sequenceDiagram
     autonumber
     participant U as User
     participant A as App
-    participant I as Izmir
-    U->>I: hermes izmir pair
+    participant I as Sealish
+    U->>I: hermes sealish pair
     Note over I: new one-time code (5 min)
     I-->>A: QR or text: a, c, k, t, f (bit 2 set), salt, fingerprint of the post-quantum keys
     A->>I: GET /v1/pq-keys (unsigned)
@@ -329,8 +329,8 @@ Refusals of `POST /v1/pair` that concern the mode (the code is not used up):
 
 | Answer | When |
 |---|---|
-| 403 `pq_expected` | A P-256 request whose box lists both capabilities, on an Izmir that has the algorithms |
-| 403 `pq_unavailable` | A post-quantum request to an Izmir whose Python lacks the algorithms |
+| 403 `pq_expected` | A P-256 request whose box lists both capabilities, on a Sealish that has the algorithms |
+| 403 `pq_unavailable` | A post-quantum request to a Sealish whose Python lacks the algorithms |
 | 403 `pq_required` | A P-256 request while [ECC-only phones](setup.md#ecc-only-phones) are refused (the default). The message is a sentence for the user |
 | 400 `bad_pairing` | A post-quantum request that does not list both capabilities, or any request changed on the path |
 
@@ -341,7 +341,7 @@ The passphrase is optional and is used only at pairing. It protects two things:
 | # | What it protects | How |
 |---|---|---|
 | 1 | The pairing boxes: a QR alone cannot pair | The passphrase key `p` is mixed into the keys that seal the pairing request and the pairing answer, in [either mode](#the-two-modes). A request sealed without `p` cannot be opened: `bad_passphrase`, counted like a wrong code |
-| 2 | The unsigned requests `health`, `pq-keys` and `pair` | They need `X-Izmir-Token: base64url(HKDF(p, "api-token"))`. Without it Izmir answers 403 `passphrase_required` before a pairing attempt is counted, so a caller without the token can't use up pairing attempts or codes |
+| 2 | The unsigned requests `health`, `pq-keys` and `pair` | They need `X-SSMP-Token: base64url(HKDF(p, "api-token"))`. Without it Sealish answers 403 `passphrase_required` before a pairing attempt is counted, so a caller without the token can't use up pairing attempts or codes |
 
 Limits of the token:
 
@@ -356,7 +356,7 @@ It encrypts nothing that is stored and nothing after pairing: KEKs, DEKs, messag
 A paired app does not keep it; it signs `health` instead (no token; the answer is signed too). Changing or
 removing the passphrase therefore affects only later pairings.
 
-**Set it** with `hermes izmir setup` or `hermes izmir passphrase`. Izmir keeps only a random 16-byte salt and
+**Set it** with `hermes sealish setup` or `hermes sealish passphrase`. Sealish keeps only a random 16-byte salt and
 `p = PBKDF2-HMAC-SHA256(passphrase, salt, 600000 rounds, 32 bytes)`, over the UTF-8 of the passphrase's NFKC form
 without surrounding spaces. The QR carries the salt (flag bit 1); the app asks for the passphrase and derives `p`.
 Neither the passphrase nor `p` is sent. The token does not reveal the passphrase, and guessing the passphrase from
@@ -364,17 +364,17 @@ it also needs the salt, which is only in the QR.
 
 ## 5. Key delivery
 
-KEKs reach an app only locked to its agreement key (ECIES). For each delivery Izmir creates a one-time key pair
+KEKs reach an app only locked to its agreement key (ECIES). For each delivery Sealish creates a one-time key pair
 `x`, computes `wrap = HKDF(ECDH(x, agreement public key), "kek")` and seals every KEK with `wrap`. The result is
 `{current, epk: x's public key, keys:[{id, key}]}`; the app computes the same `wrap` inside its key store.
 This happens in the pairing response and in `GET /v1/keys` ([key rotation](#7-key-rotation)).
 
 ### Key delivery in post-quantum mode
 
-For a device paired in [post-quantum mode](#the-two-modes), Izmir also encapsulates to the device's ML-KEM key
+For a device paired in [post-quantum mode](#the-two-modes), Sealish also encapsulates to the device's ML-KEM key
 (a new ciphertext per delivery) and uses both secrets:
 `wrap = HKDF384(ECDH(x, agreement public key) ‖ ML-KEM secret, "kek")`, with AAD
-`izmir/v2|kek|<kek_id>|<device_id>` for each KEK. The result is
+`ssmp/v2|kek|<kek_id>|<device_id>` for each KEK. The result is
 `{current, epk, pq: {ct: the ML-KEM ciphertext}, keys:[{id, key}]}`. Such a device never receives the P-256
 form.
 
@@ -385,13 +385,13 @@ base64url) and adds four headers:
 
 | Header | Value |
 |---|---|
-| `X-Izmir-Device` | the `device_id` from pairing |
-| `X-Izmir-Time` | Unix time in seconds |
-| `X-Izmir-Nonce` | 16 random bytes, base64url, never reused. Izmir accepts 16-64 characters of `[A-Za-z0-9_-]` and nothing else |
-| `X-Izmir-Signature` | signature of `izmir/v1\|req\|<METHOD>\|<path?query as sent>\|<time>\|<nonce>\|<body hash>` |
+| `X-SSMP-Device` | the `device_id` from pairing |
+| `X-SSMP-Time` | Unix time in seconds |
+| `X-SSMP-Nonce` | 16 random bytes, base64url, never reused. Sealish accepts 16-64 characters of `[A-Za-z0-9_-]` and nothing else |
+| `X-SSMP-Signature` | signature of `ssmp/v1\|req\|<METHOD>\|<path?query as sent>\|<time>\|<nonce>\|<body hash>` |
 
-The response to a request with a valid signature carries `X-Izmir-Signature`: Izmir's pairing key signs
-`izmir/v1|resp|<request nonce>|<HTTP status>|<body hash>`. The body hash is the base64url SHA-256 of the body
+The response to a request with a valid signature carries `X-SSMP-Signature`: Sealish's pairing key signs
+`ssmp/v1|resp|<request nonce>|<HTTP status>|<body hash>`. The body hash is the base64url SHA-256 of the body
 (of the empty body for none). The app checks it with `k` from the QR and treats a response without it as a
 network error, so a response cannot be forged or changed, and it belongs to one nonce. Messages from Hermes reach
 the app inside these signed responses.
@@ -402,7 +402,7 @@ The request and response strings above are those of [P-256 mode](#the-two-modes)
 
 ### Refusals
 
-Izmir signs a refusal only when the request's own signature was valid. Otherwise anyone could ask for a signed
+Sealish signs a refusal only when the request's own signature was valid. Otherwise anyone could ask for a signed
 refusal with a nonce of their choice and hand it to a phone as the response to the phone's request.
 
 | Refusal | When | Signed |
@@ -427,47 +427,47 @@ What the app does:
 sequenceDiagram
     autonumber
     participant A as App
-    participant I as Izmir
+    participant I as Sealish
     Note over A: time, new nonce<br/>signature by the signing key
-    A->>I: request + X-Izmir-Device, -Time, -Nonce, -Signature
+    A->>I: request + X-SSMP-Device, -Time, -Nonce, -Signature
     Note over I: check the signature with the stored public key<br/>time ±5 min, nonce not seen, device not revoked
-    I->>A: response + X-Izmir-Signature (pairing key)
+    I->>A: response + X-SSMP-Signature (pairing key)
     Note over A: check the response with k
 ```
 
 ### Signatures in post-quantum mode
 
-A device paired in [post-quantum mode](#the-two-modes) signs twice, and so does Izmir when it answers that device:
+A device paired in [post-quantum mode](#the-two-modes) signs twice, and so does Sealish when it answers that device:
 
 | | P-256 mode | Post-quantum mode |
 |---|---|---|
-| Request string | `izmir/v1\|req\|<METHOD>\|<path?query>\|<time>\|<nonce>\|<body hash>` | `izmir/v2\|req\|…` with the same fields |
-| Response string | `izmir/v1\|resp\|<request nonce>\|<HTTP status>\|<body hash>` | `izmir/v2\|resp\|…` with the same fields |
+| Request string | `ssmp/v1\|req\|<METHOD>\|<path?query>\|<time>\|<nonce>\|<body hash>` | `ssmp/v2\|req\|…` with the same fields |
+| Response string | `ssmp/v1\|resp\|<request nonce>\|<HTTP status>\|<body hash>` | `ssmp/v2\|resp\|…` with the same fields |
 | Body hash | base64url SHA-256 | base64url SHA-384 |
-| `X-Izmir-Signature` | ECDSA P-256 | ECDSA P-256, over the `izmir/v2` string |
-| `X-Izmir-Signature-PQ` | absent | ML-DSA-87 (no context string), base64url, over the same string |
+| `X-SSMP-Signature` | ECDSA P-256 | ECDSA P-256, over the `ssmp/v2` string |
+| `X-SSMP-Signature-PQ` | absent | ML-DSA-87 (no context string), base64url, over the same string |
 
-- Izmir checks both request signatures. A missing `X-Izmir-Signature-PQ` gets 401 `pq_signature_required`, a
+- Sealish checks both request signatures. A missing `X-SSMP-Signature-PQ` gets 401 `pq_signature_required`, a
   wrong one `bad_signature` (both [not signed](#refusals)).
 - The app checks both response signatures, the ML-DSA one with the key it verified against the QR fingerprint,
   and accepts no response with only one.
-- Izmir chooses by the device's stored mode, never by what a request carries.
+- Sealish chooses by the device's stored mode, never by what a request carries.
 
 ```mermaid
 sequenceDiagram
     autonumber
     participant A as App
-    participant I as Izmir
-    Note over A: time, new nonce, izmir/v2 string with a SHA-384 body hash<br/>two signatures: ECDSA and ML-DSA-87
-    A->>I: request + X-Izmir-Device, -Time, -Nonce, -Signature, -Signature-PQ
+    participant I as Sealish
+    Note over A: time, new nonce, ssmp/v2 string with a SHA-384 body hash<br/>two signatures: ECDSA and ML-DSA-87
+    A->>I: request + X-SSMP-Device, -Time, -Nonce, -Signature, -Signature-PQ
     Note over I: check both signatures with the stored public keys<br/>time ±5 min, nonce not seen, device not revoked
-    I->>A: response + X-Izmir-Signature (pairing key) + X-Izmir-Signature-PQ (ML-DSA key)
+    I->>A: response + X-SSMP-Signature (pairing key) + X-SSMP-Signature-PQ (ML-DSA key)
     Note over A: check both
 ```
 
 ## 7. Key rotation
 
-A rotation starts a new KEK. It is started on the Hermes machine (`hermes izmir rotate-keys`); a revoke starts
+A rotation starts a new KEK. It is started on the Hermes machine (`hermes sealish rotate-keys`); a revoke starts
 none. The operations, and the optional relock of the stored items, are in
 [Revoke, rotate, relock](revoke-rotate-relock.md). What an app sees:
 
@@ -482,7 +482,7 @@ none. The operations, and the optional relock of the stored items, are in
 sequenceDiagram
     autonumber
     participant A as App
-    participant I as Izmir
+    participant I as Sealish
     Note over I: Rotate: create a new KEK
     I->>A: Sync: "kek", event "keys" and new envelopes name the new KEK id
     Note over A: This KEK id is unknown
@@ -497,19 +497,19 @@ KEKs are also locked to the device's ML-KEM key (`pq: {ct}`).
 
 ## 8. Devices
 
-- Any number of apps can be paired with one Izmir. Each pairs with its own QR and gets its own `device_id`,
+- Any number of apps can be paired with one Sealish. Each pairs with its own QR and gets its own `device_id`,
   agreement key and signing key (in post-quantum mode also its ML-KEM and ML-DSA keys).
-- Devices of [both modes](#the-two-modes) can be paired with one Izmir at once and read the same conversations.
-  `hermes izmir devices` shows each device's mode.
+- Devices of [both modes](#the-two-modes) can be paired with one Sealish at once and read the same conversations.
+  `hermes sealish devices` shows each device's mode.
 - All paired apps receive the same KEKs, so each can read every conversation; a newly paired app can fetch any
   of the history ([starting on a new device](api.md#4-sync)).
-- One pairing covers every profile Izmir serves.
-- `hermes izmir devices` lists them; `hermes izmir revoke <id>` locks one out at once and changes no key
+- One pairing covers every profile Sealish serves.
+- `hermes sealish devices` lists them; `hermes sealish revoke <id>` locks one out at once and changes no key
   ([revoke, rotate, relock](revoke-rotate-relock.md)). A `sync` of that device that is waiting at that moment
   ends within seconds with the [refusal](#refusals).
 - An app that pairs again becomes a new device next to its old entry. It then revokes the old entry itself with
   `DELETE /v1/device`, signed with the old keys, before it deletes them. Only that entry is revoked, as with
-  every revoke: no key changes and nothing stored changes. The request can name no other device. When Izmir cannot be reached at that moment, the old entry stays until it
+  every revoke: no key changes and nothing stored changes. The request can name no other device. When Sealish cannot be reached at that moment, the old entry stays until it
   is revoked on the Hermes machine.
 - An app that forgets a Hermes ("Forget this Hermes") revokes its entry the same way before it deletes its keys.
 

@@ -1,4 +1,4 @@
-# Runs Izmir's tests inside Hermes (pinned in tests/hermes-agent.pin) on every push and pull request.
+# Runs Sealish's tests inside Hermes (pinned in tests/hermes-agent.pin) on every push and pull request.
 name: Tests
 
 on:

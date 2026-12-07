@@ -1,30 +1,30 @@
-name: izmir
-label: Izmir
+name: sealish
+label: Sealish
 kind: platform
 version: 0.1.0
 description: >
-  Serves chat apps that speak the Izmir protocol directly from the Hermes gateway:
+  Serves chat apps that speak SSMP (the Sealwing secure messaging protocol) directly from the Hermes gateway:
   installed once and shared by every profile that enables it, one listener, chat-only
-  HTTP API, messages and files encrypted between the app and Izmir, pairing by QR code, sync, delivery
+  HTTP API, messages and files encrypted between the app and Sealish, pairing by QR code, sync, delivery
   status, typing, approval and question cards, per-reply statistics. No backend.
-  Enable a profile with `hermes izmir setup <profile>`, pair with `hermes izmir pair`.
+  Enable a profile with `hermes sealish setup <profile>`, pair with `hermes sealish pair`.
 author: Serkan Mulayim
-homepage: https://github.com/serkanmulayim/izmir
+homepage: https://github.com/serkanmulayim/sealish
 license: MIT
-# No requires_env: `hermes izmir setup` writes these, so the install asks nothing. Any IZMIR_* variable in a
-# profile's .env is enough for the gateway to see Izmir as configured there.
+# No requires_env: `hermes sealish setup` writes these, so the install asks nothing. Any SEALISH_* variable in a
+# profile's .env is enough for the gateway to see Sealish as configured there.
 optional_env:
-  - name: IZMIR_ENABLED
-    description: "true serves this profile in the app (written by `hermes izmir setup`); the listener's address and port are shared by all profiles"
-    prompt: "Enable Izmir for this profile (true/false)"
+  - name: SEALISH_ENABLED
+    description: "true serves this profile in the app (written by `hermes sealish setup`); the listener's address and port are shared by all profiles"
+    prompt: "Enable Sealish for this profile (true/false)"
     password: false
-  - name: IZMIR_NAME
+  - name: SEALISH_NAME
     description: "Profile name shown in the app (default: the profile name)"
-    prompt: "Izmir server name"
+    prompt: "Sealish server name"
     password: false
-  - name: IZMIR_ALLOWED_USERS
-    description: "Allowed sender id; `owner` (written by `hermes izmir setup`)"
+  - name: SEALISH_ALLOWED_USERS
+    description: "Allowed sender id; `owner` (written by `hermes sealish setup`)"
     prompt: "Allowed user id"
     password: false
-# No python_dependencies: Izmir uses only libraries Hermes ships (cryptography; aiohttp from the [messaging]
+# No python_dependencies: Sealish uses only libraries Hermes ships (cryptography; aiohttp from the [messaging]
 # extra) and draws the pairing QR itself, so the install asks nothing and no version can differ from Hermes's own.

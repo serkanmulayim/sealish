@@ -13,9 +13,9 @@ The keys named here (KEK, DEK) are defined in the [protocol](encryption-and-pair
 
 | Operation | Command | Changes | Does not change |
 |---|---|---|---|
-| **Revoke**: one device's entry stops working | `hermes izmir revoke <id>`; in the app "Forget this Hermes" and "Pair again" (its own entry only) | That device is refused at once | Any key; anything stored |
-| **Rotate**: a new KEK starts | `hermes izmir rotate-keys` | New messages and titles are sealed with the new KEK | Stored items keep their KEK and DEK; the older KEKs stay handed out |
-| **Relock**: a rotate, then stored items are sealed again | `hermes izmir rotate-keys --relock` | Every stored message and title is sealed with the new KEK and a new DEK; the older KEKs are deleted | Files on disk (a file's key is inside its message) |
+| **Revoke**: one device's entry stops working | `hermes sealish revoke <id>`; in the app "Forget this Hermes" and "Pair again" (its own entry only) | That device is refused at once | Any key; anything stored |
+| **Rotate**: a new KEK starts | `hermes sealish rotate-keys` | New messages and titles are sealed with the new KEK | Stored items keep their KEK and DEK; the older KEKs stay handed out |
+| **Relock**: a rotate, then stored items are sealed again | `hermes sealish rotate-keys --relock` | Every stored message and title is sealed with the new KEK and a new DEK; the older KEKs are deleted | Files on disk (a file's key is inside its message) |
 
 Rotate and relock exist only on the Hermes machine. No operation starts another one: a revoke never rotates,
 and a rotate relocks only with `--relock`.
@@ -24,12 +24,12 @@ and a rotate relocks only with `--relock`.
 
 | Situation | Run |
 |---|---|
-| A phone is no longer used, or was paired again | Revoke. The app does it itself when it reaches Izmir |
+| A phone is no longer used, or was paired again | Revoke. The app does it itself when it reaches Sealish |
 | A phone is lost or stolen | Revoke, then relock |
 | A new key from now on | Rotate |
 | ECC-only phones were paired and are refused now | Relock |
 
-- After a revoke alone, the device still holds its KEKs. Izmir refuses it, but those KEKs open whatever is
+- After a revoke alone, the device still holds its KEKs. Sealish refuses it, but those KEKs open whatever is
   sealed with them, if the ciphertext is obtained another way (another phone's traffic, a copy of `chats.db`).
 - No operation takes back what a device already downloaded.
 
@@ -39,9 +39,9 @@ and a rotate relocks only with `--relock`.
 sequenceDiagram
     autonumber
     participant H as Hermes machine
-    participant I as Izmir
+    participant I as Sealish
     participant A as App
-    H->>I: hermes izmir rotate-keys
+    H->>I: hermes sealish rotate-keys
     Note over I: New KEK. Stored items are not touched
     I->>A: Sync: "kek" and one "keys" event name the new KEK id
     A->>I: GET /v1/keys (signed)
@@ -52,7 +52,7 @@ sequenceDiagram
 ```
 
 - Every paired device, and every device paired later, gets all KEKs that are handed out and reads everything.
-- `hermes izmir status` shows how many KEKs are kept.
+- `hermes sealish status` shows how many KEKs are kept.
 
 ## 4. Relock
 

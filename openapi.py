@@ -1,4 +1,4 @@
-"""Izmir's HTTP API as data: the route table the server registers, and the OpenAPI 3.1 document built from it.
+"""Sealish's HTTP API as data: the route table the server registers, and the OpenAPI 3.1 document built from it.
 
 One source of truth: ``server.py`` binds its handlers from ``ROUTES``, and ``document()`` describes the same
 routes, so the spec and the server cannot drift apart. ``tools/openapi.py`` writes ``docs/openapi.json`` from
@@ -23,22 +23,22 @@ class Route(NamedTuple):
 
 
 ROUTES: tuple[Route, ...] = (
-    Route("GET", "/v1/health", "health", False, "Izmir's version and the protocols it serves", None, "Health",
+    Route("GET", "/v1/health", "health", False, "Sealish's version and the protocols it serves", None, "Health",
           (403, 429)),
     Route("POST", "/v1/pair", "pair", False, "Pairing handshake (sealed boxes; see the encryption and pairing "
           "protocol). The request box carries the app's capability list; 403 codes: bad_code, bad_passphrase, "
-          "pq_expected (a capable phone sent a P-256 request), pq_unavailable (this Izmir's Python lacks the "
-          "algorithms), pq_required (this Izmir refuses ECC-only phones; the message is a sentence for the user)",
+          "pq_expected (a capable phone sent a P-256 request), pq_unavailable (this Sealish's Python lacks the "
+          "algorithms), pq_required (this Sealish refuses ECC-only phones; the message is a sentence for the user)",
           "PairBoxes", "PairBoxes", (400, 403, 429)),
-    Route("GET", "/v1/pq-keys", "pq_keys", False, "Izmir's post-quantum public keys (the app checks them against "
-          "the fingerprint in the QR); 404 when this Izmir's Python lacks the algorithms", None, "PqKeys", (403, 404, 429)),
+    Route("GET", "/v1/pq-keys", "pq_keys", False, "Sealish's post-quantum public keys (the app checks them against "
+          "the fingerprint in the QR); 404 when this Sealish's Python lacks the algorithms", None, "PqKeys", (403, 404, 429)),
     Route("GET", "/v1/profiles", "list_profiles", True, "Profiles this Hermes serves", None, "Profiles"),
     Route("PUT", "/v1/notifications", "notifications_on", True,
           "This phone turns its notifications through ntfy on (experimental): it gets what its ntfy app subscribes "
           "to, the server's address and this phone's own topic. Repeating it returns the same topic. Error code: "
           "notifications_off (this Hermes has them off)", "NotificationsOn", "Notifications", (400, 409)),
     Route("DELETE", "/v1/notifications", "notifications_off", True,
-          "This phone turns its notifications off: Izmir forgets its topic and posts nothing to it any more", None,
+          "This phone turns its notifications off: Sealish forgets its topic and posts nothing to it any more", None,
           "Notifications"),
     Route("POST", "/v1/notifications/test", "notifications_test", True,
           "Post the normal fixed notification to this phone's own topic now; at most one per minute. Error codes: "
@@ -46,7 +46,7 @@ ROUTES: tuple[Route, ...] = (
     Route("DELETE", "/v1/device", "revoke_self", True,
           "This device revokes its own entry (an app does this for its old entry after it paired again, and when it "
           "forgets a Hermes): the entry stops working at once; no new KEK starts and nothing stored changes", None, "Revoked"),
-    Route("GET", "/v1/keys", "keys", True, "Every KEK Izmir hands out (older ones are deleted by a relock), locked to this device's agreement key", None, "Keys"),
+    Route("GET", "/v1/keys", "keys", True, "Every KEK Sealish hands out (older ones are deleted by a relock), locked to this device's agreement key", None, "Keys"),
     Route("PATCH", "/v1/p/{profile}", "rename_profile", True, "Rename a profile for every device", "ProfileRename",
           "ProfileResponse", (400, 404)),
     Route("DELETE", "/v1/p/{profile}", "remove_profile", True,
@@ -98,10 +98,10 @@ SCHEMAS: dict[str, Any] = {
                        "type": "string", "description": "only with unauthorized for a revoked device: its id"}},
                        ["code", "message"]),
                    "server_time": {"type": "integer", "description": "only with bad_time"}}, ["error"]),
-    "Health": _obj({"server": {"const": "izmir"}, "version": _STR,
+    "Health": _obj({"server": {"const": "ssmp"}, "version": _STR,
                     "protocol": _obj({"min": {"type": "integer"}, "max": {"type": "integer"},
                                       "deprecated": {"type": "array", "items": {"type": "integer"}}}),
-                    "post_quantum": {"type": "boolean", "description": "this Izmir pairs phones that support it "
+                    "post_quantum": {"type": "boolean", "description": "this Sealish pairs phones that support it "
                                      "in post-quantum mode (false: its Python lacks the algorithms)"}}),
     "PairBoxes": _obj({"epk": {**_B64, "description": "one-time public key, uncompressed P-256, base64url"},
                        "box": {**_B64, "description": "AES-256-GCM sealed JSON: IV | ciphertext | tag, base64url. "
@@ -109,13 +109,13 @@ SCHEMAS: dict[str, Any] = {
                                "capability list: ml-kem-1024, ml-dsa-87; none = P-256 mode). Answer: device_id "
                                "and the KEKs, as in GET /v1/keys"},
                        "pq": _obj({"ct": {**_B64, "description": "ML-KEM-1024 ciphertext: in the request for "
-                                          "Izmir's ML-KEM key, in the answer for the app's one-time ML-KEM key"},
+                                          "Sealish's ML-KEM key, in the answer for the app's one-time ML-KEM key"},
                                    "epk": {**_B64, "description": "request only: the app's one-time ML-KEM-1024 "
                                            "public key"}}, ["ct"])}, ["epk", "box"]),
-    "PqKeys": _obj({"kem": {**_B64, "description": "Izmir's ML-KEM-1024 public key (1568 bytes)"},
-                    "dsa": {**_B64, "description": "Izmir's ML-DSA-87 public key (2592 bytes)"}}),
+    "PqKeys": _obj({"kem": {**_B64, "description": "Sealish's ML-KEM-1024 public key (1568 bytes)"},
+                    "dsa": {**_B64, "description": "Sealish's ML-DSA-87 public key (2592 bytes)"}}),
     "Keys": _obj({"current": {**_STR, "description": "id of the KEK for new items"},
-                  "epk": {**_B64, "description": "Izmir's one-time public key for this delivery"},
+                  "epk": {**_B64, "description": "Sealish's one-time public key for this delivery"},
                   "pq": _obj({"ct": {**_B64, "description": "post-quantum devices only: ML-KEM-1024 ciphertext for "
                                      "the device's ML-KEM key"}}),
                   "keys": {"type": "array", "items": _obj({"id": _STR, "key": {
@@ -124,12 +124,12 @@ SCHEMAS: dict[str, Any] = {
                  ["current", "epk", "keys"]),
     "Profile": _obj({"id": _STR, "name": _STR, "voice": {"type": "boolean"}}, ["id", "name"]),
     "Ntfy": _obj({"url": {**_STR, "description": "the ntfy server as phones reach it: https://<Tailscale name>:<port>"},
-                  "topic": {**_STR, "description": "this phone's own topic: izmir- and random characters"}},
+                  "topic": {**_STR, "description": "this phone's own topic: sealish- and random characters"}},
                  ["url", "topic"]),
-    "NotificationsOn": _obj({"client": {**_STR, "description": "the app's id in Izmir's fixed list of clients (e.g. "
+    "NotificationsOn": _obj({"client": {**_STR, "description": "the app's id in Sealish's fixed list of clients (e.g. "
                                         "purpie): selects the notification's title, text and tap link. Unknown or "
                                         "missing: a neutral notification"},
-                             "platform": {**_STR, "description": "android or ios; an iPhone makes Izmir turn on "
+                             "platform": {**_STR, "description": "android or ios; an iPhone makes Sealish turn on "
                                           "ntfy's wake-up through ntfy.sh"}}),
     "Notifications": _obj({"ntfy": {"anyOf": [_ref("Ntfy"), {"type": "null"}]}}),
     "NotificationsTest": _obj({"sent": {"type": "boolean", "description": "the ntfy server took the notification"},
@@ -148,7 +148,7 @@ SCHEMAS: dict[str, Any] = {
                      "type": {"enum": ["text", "file", "card", "metrics", "transcript"],
                               "description": "transcript: the user's voice message as text, body {text}. The "
                               "message is sent as a file (voice); when Hermes has transcribed it, a message "
-                              "event with the same id replaces it and the recording is deleted on Izmir"},
+                              "event with the same id replaces it and the recording is deleted on Sealish"},
                      "enc": _ref("Envelope"),
                      "status": {"enum": ["sent", "delivered", "failed"]}, "created": _NUM}),
     "MessageResponse": _obj({"message": _ref("Message")}),
@@ -161,7 +161,7 @@ SCHEMAS: dict[str, Any] = {
     "MessagePage": _obj({"messages": {"type": "array", "items": _ref("Message")},
                          "more": {"type": "boolean", "description": "older messages exist"}}),
     "RenameRequest": _obj({"title": _ref("Envelope")}),
-    "Deleted": _obj({"hermes_session": {"enum": ["deleted", "pending"]}}),
+    "Deleted": _obj({"agent_session": {"enum": ["deleted", "pending"]}}),
     "Event": _obj({"seq": {"type": "integer"},
                    "kind": {"type": "string", "description": "message, status, conversation, conversation_deleted, keys, notice; "
                                                              "apps ignore unknown kinds. A message event whose id the "
@@ -170,7 +170,7 @@ SCHEMAS: dict[str, Any] = {
                    "data": {"type": "object"}}),
     "Sync": _obj({"events": {"type": "array", "items": _ref("Event")}, "cursor": {"type": "integer"},
                   "more": {"type": "boolean"}, "typing": {"type": "array", "items": _STR},
-                  "boot": {**_STR, "description": "changes each time Izmir starts (a restart)"},
+                  "boot": {**_STR, "description": "changes each time Sealish starts (a restart)"},
                   "kek": {**_STR, "description": "id of the current KEK; an app that lacks it fetches the keys"}},
                  ["events", "cursor", "more", "typing"]),
     "FileResponse": _obj({"file": _obj({"id": _STR, "size": {"type": "integer"}})}),
@@ -178,23 +178,23 @@ SCHEMAS: dict[str, Any] = {
 }
 
 _PARAMS: dict[str, Any] = {
-    "Protocol": {"name": "X-Izmir-Protocol", "in": "header", "required": True, "schema": {"type": "integer"},
+    "Protocol": {"name": "X-SSMP-Protocol", "in": "header", "required": True, "schema": {"type": "integer"},
                  "description": "The protocol version the app speaks"},
-    "Device": {"name": "X-Izmir-Device", "in": "header", "required": True, "schema": _STR,
+    "Device": {"name": "X-SSMP-Device", "in": "header", "required": True, "schema": _STR,
                "description": "device_id from pairing"},
-    "Time": {"name": "X-Izmir-Time", "in": "header", "required": True, "schema": _STR,
-             "description": "Unix time in seconds; within 5 minutes of Izmir's clock"},
-    "Nonce": {"name": "X-Izmir-Nonce", "in": "header", "required": True, "schema": _STR,
+    "Time": {"name": "X-SSMP-Time", "in": "header", "required": True, "schema": _STR,
+             "description": "Unix time in seconds; within 5 minutes of Sealish's clock"},
+    "Nonce": {"name": "X-SSMP-Nonce", "in": "header", "required": True, "schema": _STR,
               "description": "16 random bytes, base64url, never reused"},
-    "Signature": {"name": "X-Izmir-Signature", "in": "header", "required": True, "schema": _STR,
+    "Signature": {"name": "X-SSMP-Signature", "in": "header", "required": True, "schema": _STR,
                   "description": "ECDSA P-256/SHA-256 (DER, base64url) by the device's signing key over "
-                                 "izmir/v1|req|METHOD|path?query|time|nonce|body hash (a post-quantum device: "
-                                 "over izmir/v2|req|…, with a SHA-384 body hash)"},
-    "SignaturePq": {"name": "X-Izmir-Signature-PQ", "in": "header", "required": False, "schema": _STR,
+                                 "ssmp/v1|req|METHOD|path?query|time|nonce|body hash (a post-quantum device: "
+                                 "over ssmp/v2|req|…, with a SHA-384 body hash)"},
+    "SignaturePq": {"name": "X-SSMP-Signature-PQ", "in": "header", "required": False, "schema": _STR,
                     "description": "Post-quantum devices only, and required for them: ML-DSA-87 (base64url) by the "
-                                   "device's ML-DSA key over the same izmir/v2|req|… string"},
-    "Token": {"name": "X-Izmir-Token", "in": "header", "required": False, "schema": _STR,
-              "description": "Only when Izmir has a pairing passphrase: base64url of HKDF(passphrase key, "
+                                   "device's ML-DSA key over the same ssmp/v2|req|… string"},
+    "Token": {"name": "X-SSMP-Token", "in": "header", "required": False, "schema": _STR,
+              "description": "Only when Sealish has a pairing passphrase: base64url of HKDF(passphrase key, "
                              "\"api-token\"). Without it, 403 passphrase_required. Health may instead be signed "
                              "by a paired device, like the signed calls"},
     "profile": {"name": "profile", "in": "path", "required": True, "schema": _STR,
@@ -213,12 +213,12 @@ _PARAMS: dict[str, Any] = {
     "id": {"name": "id", "in": "query", "required": True, "schema": _STR, "description": "the file id"},
 }
 
-_RESPONSE_SIGNATURE = {"X-Izmir-Signature": {
-    "schema": _STR, "description": "ECDSA by Izmir's pairing key over izmir/v1|resp|request nonce|status|body hash "
-                                   "(to a post-quantum device: over izmir/v2|resp|…, with a SHA-384 body hash)"},
-    "X-Izmir-Signature-PQ": {
-    "schema": _STR, "description": "To a post-quantum device only: ML-DSA-87 by Izmir's ML-DSA key over the same "
-                                   "izmir/v2|resp|… string"}}
+_RESPONSE_SIGNATURE = {"X-SSMP-Signature": {
+    "schema": _STR, "description": "ECDSA by Sealish's pairing key over ssmp/v1|resp|request nonce|status|body hash "
+                                   "(to a post-quantum device: over ssmp/v2|resp|…, with a SHA-384 body hash)"},
+    "X-SSMP-Signature-PQ": {
+    "schema": _STR, "description": "To a post-quantum device only: ML-DSA-87 by Sealish's ML-DSA key over the same "
+                                   "ssmp/v2|resp|… string"}}
 
 
 def _content(schema: str) -> dict[str, Any]:
@@ -257,27 +257,27 @@ def _operation(route: Route) -> dict[str, Any]:
     if route.request:
         op["requestBody"] = {"required": True, "content": _content(route.request)}
     if route.signed:
-        op["security"] = [{"izmirSignature": []}]
+        op["security"] = [{"ssmpSignature": []}]
     return op
 
 
 def document(version: str = "") -> dict[str, Any]:
-    """The OpenAPI 3.1 document of Izmir's API."""
+    """The OpenAPI 3.1 document of Sealish's API."""
     paths: dict[str, Any] = {}
     for route in ROUTES:
         paths.setdefault(route.path, {})[route.method.lower()] = _operation(route)
     return {
         "openapi": "3.1.0",
-        "info": {"title": "Izmir API", "version": version or "0",
-                 "description": "Chat API an app speaks to Izmir. Keys, encryption, pairing and signing: "
+        "info": {"title": "Sealish API", "version": version or "0",
+                 "description": "Chat API an app speaks to Sealish. Keys, encryption, pairing and signing: "
                                 "docs/chapters/encryption-and-pairing-protocol.md."},
         "paths": paths,
         "components": {
             "schemas": SCHEMAS,
             "parameters": _PARAMS,
-            "securitySchemes": {"izmirSignature": {
-                "type": "apiKey", "in": "header", "name": "X-Izmir-Signature",
-                "description": "Not a secret key: an ECDSA signature per request, with X-Izmir-Device, "
-                               "X-Izmir-Time and X-Izmir-Nonce. See the encryption and pairing protocol."}},
+            "securitySchemes": {"ssmpSignature": {
+                "type": "apiKey", "in": "header", "name": "X-SSMP-Signature",
+                "description": "Not a secret key: an ECDSA signature per request, with X-SSMP-Device, "
+                               "X-SSMP-Time and X-SSMP-Nonce. See the encryption and pairing protocol."}},
         },
     }

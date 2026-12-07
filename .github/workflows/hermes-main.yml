@@ -1,4 +1,4 @@
-# Izmir's tests against the newest hermes-agent (main), weekly and on every push: warns early about Hermes changes.
+# Sealish's tests against the newest hermes-agent (main), weekly and on every push: warns early about Hermes changes.
 # Informational: the README badge follows tests.yml (the pinned Hermes) only.
 name: Tests on latest Hermes
 

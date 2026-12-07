@@ -18,7 +18,7 @@ APP_URL = "https://my-hermes.example.ts.net:8443"  # the phones' address of ntfy
 
 def module(manager, name: str):
     """A module of the loaded plugin, e.g. ``notifications.settings`` (the copy Hermes loaded)."""
-    package = manager._cli_commands["izmir"]["handler_fn"].__module__.rsplit(".", 1)[0]
+    package = manager._cli_commands["sealish"]["handler_fn"].__module__.rsplit(".", 1)[0]
     return import_module(f"{package}.{name}")
 
 
@@ -30,7 +30,7 @@ def free_port() -> int:
 
 
 def turn_on(manager, program: str, port: Optional[int] = None):
-    """Save notification settings as `hermes izmir ntfy on` would on a Tailscale machine; returns them."""
+    """Save notification settings as `hermes sealish ntfy on` would on a Tailscale machine; returns them."""
     cfg = module(manager, "notifications.settings")
     return cfg.save(enabled=True, app_url=APP_URL, port=port or free_port(), program=program)
 

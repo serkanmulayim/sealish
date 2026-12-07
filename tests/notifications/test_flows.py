@@ -1,5 +1,5 @@
 """The notification flows end to end: a real gateway adapter, paired phones (the reference client), and the real
-ntfy server that Izmir starts. Each phone's topic is read the way its ntfy app reads it.
+ntfy server that Sealish starts. Each phone's topic is read the way its ntfy app reads it.
 """
 
 import asyncio
@@ -11,7 +11,7 @@ from pathlib import Path
 import httpx
 
 from helpers import APP_URL, Recorder, messages, module, ready, script, status, turn_on
-from test_izmir import _adapter, _cli, _pair_code, _paired, _schema_check
+from test_sealish import _adapter, _cli, _pair_code, _paired, _schema_check
 
 GRACE = 0.3  # the tests' grace time (the real one is 10 s)
 PURPIE = {"title": "Purpie", "message": "You have messages in Purpie", "click": "purpie://open"}  # the fixed notification
@@ -62,7 +62,7 @@ def test_who_is_notified_and_what_the_notification_holds(env, monkeypatch, capsy
                 _schema_check("Profiles", listed)
                 await ready(adapter)
                 a, b = await _on(http_a), await _on(http_b)
-                # Each phone has its own topic of Izmir's form at the Tailscale address; asking again changes nothing.
+                # Each phone has its own topic of Sealish's form at the Tailscale address; asking again changes nothing.
                 assert a["url"] == b["url"] == APP_URL and a["topic"] != b["topic"]
                 assert cfg.TOPIC_RE.match(a["topic"]) and cfg.TOPIC_RE.match(b["topic"])
                 assert set(a) == {"url", "topic"}  # no account, no password: the topic is what a phone holds
@@ -120,9 +120,9 @@ def test_who_is_notified_and_what_the_notification_holds(env, monkeypatch, capsy
                 assert again.status_code == 429 and again.json()["error"]["code"] == "rate_limited"
                 assert await held() == (2, 2)
                 # 7. `hermes send` and cron from another process cannot see who is connected: every phone is told.
-                assert (await registry.get("izmir").standalone_sender_fn(None, conv, "from cron"))["success"]
+                assert (await registry.get("sealish").standalone_sender_fn(None, conv, "from cron"))["success"]
                 assert await held() == (3, 3)
-                # 8. B switches off: Izmir forgets its topic, posts nothing to it, and a test is refused.
+                # 8. B switches off: Sealish forgets its topic, posts nothing to it, and a test is refused.
                 off = await http_b.delete("/v1/notifications")
                 assert off.status_code == 200 and off.json() == {"ntfy": None}
                 assert (await http_b.post("/v1/notifications/test")).json()["error"]["code"] == "notifications_off"
@@ -130,9 +130,9 @@ def test_who_is_notified_and_what_the_notification_holds(env, monkeypatch, capsy
                 assert (await adapter.send(conv, "after B switched off")).success
                 assert await held() == (4, 3)
                 # 9. A is revoked on the Hermes machine: nothing is posted to its topic any more, and it is refused.
-                _cli(manager, izmir_cmd="revoke", device_id=phone_a.device_id)
+                _cli(manager, sealish_cmd="revoke", device_id=phone_a.device_id)
                 assert (await adapter.send(conv, "after A was revoked")).success
-                assert (await registry.get("izmir").standalone_sender_fn(None, conv, "cron after the revoke"))["success"]
+                assert (await registry.get("sealish").standalone_sender_fn(None, conv, "cron after the revoke"))["success"]
                 assert await held() == (4, 3)
                 assert (await http_a.put("/v1/notifications", json={"client": "purpie"})).status_code == 401
                 assert (await http_a.post("/v1/notifications/test")).status_code == 401
@@ -158,7 +158,7 @@ def test_who_is_notified_and_what_the_notification_holds(env, monkeypatch, capsy
 
 
 def test_nothing_a_phone_states_reaches_a_notification(env, monkeypatch, capsys, ntfy_program):
-    """A phone only selects an entry of Izmir's fixed list: an unknown client gets the neutral notification without a
+    """A phone only selects an entry of Sealish's fixed list: an unknown client gets the neutral notification without a
     tap link, and whatever else it sends (texts, links, platforms, extra fields) is not kept and not shown."""
     registry, manager, _ = env
     cfg = module(manager, "notifications.settings")
@@ -172,12 +172,12 @@ def test_nothing_a_phone_states_reaches_a_notification(env, monkeypatch, capsys,
             async with _client(adapter) as http:
                 await _paired(http, adapter, _pair_code(manager, capsys))
                 await ready(adapter)
-                for body in ({"client": evil, "platform": evil, "title": evil, "click": evil, "topic": "izmir-" + "a" * 12,
+                for body in ({"client": evil, "platform": evil, "title": evil, "click": evil, "topic": "sealish-" + "a" * 12,
                               "url": evil}, {"client": ["purpie"], "platform": {"ios": True}}, {}):
                     answer = await http.put("/v1/notifications", json=body)
                     assert answer.status_code == 200, answer.text
                     details = answer.json()["ntfy"]
-                    assert details["url"] == APP_URL and details["topic"] != "izmir-" + "a" * 12
+                    assert details["url"] == APP_URL and details["topic"] != "sealish-" + "a" * 12
                     row = adapter._hub.devices.notify_topics()[0]
                     assert (row["client"], row["platform"]) == ("", "")  # nothing the phone sent was kept
                     assert not adapter._hub.notifier.server.upstream  # a made-up platform turns nothing on
@@ -205,11 +205,11 @@ def test_a_phone_is_judged_per_profile(env, monkeypatch, capsys, ntfy_program):
     settings = turn_on(manager, ntfy_program)
     main = _adapter(registry, monkeypatch, [])
     from gateway.config import PlatformConfig
-    factory = registry.get("izmir").adapter_factory  # taken while HERMES_HOME is the main home
+    factory = registry.get("sealish").adapter_factory  # taken while HERMES_HOME is the main home
     work_home = Path(os.environ["HERMES_HOME"]) / "profiles" / "work"
     work_home.mkdir(parents=True)
     monkeypatch.setenv("HERMES_HOME", str(work_home))
-    monkeypatch.setenv("IZMIR_NAME", "Work")
+    monkeypatch.setenv("SEALISH_NAME", "Work")
     work = factory(PlatformConfig(enabled=True, extra={"port": "0"}))
 
     async def nothing(event):
@@ -252,7 +252,7 @@ def test_a_phone_is_judged_per_profile(env, monkeypatch, capsys, ntfy_program):
 
 
 def test_iphones_turn_the_wake_up_on_and_off(env, monkeypatch, capsys, ntfy_program):
-    """The first iPhone that turns its switch on makes Izmir restart ntfy with the wake-up; the last one leaving
+    """The first iPhone that turns its switch on makes Sealish restart ntfy with the wake-up; the last one leaving
     (switch off, or revoked) takes it away again. What goes to the wake-up server is a message id and a hash of the
     topic's address: no text, no title, no topic. Android phones' topics keep working through the restarts."""
     registry, manager, _ = env
@@ -306,7 +306,7 @@ def test_iphones_turn_the_wake_up_on_and_off(env, monkeypatch, capsys, ntfy_prog
                 await _on(http_i, platform="ios")
                 assert configured()
                 seen = len(upstream.requests)
-                _cli(manager, izmir_cmd="revoke", device_id=iphone.device_id)
+                _cli(manager, sealish_cmd="revoke", device_id=iphone.device_id)
                 assert (await adapter.send(conv, "after the revoke")).success
                 await asyncio.sleep(GRACE + 1.5)
                 assert not configured() and not server.upstream and server.ready
@@ -385,6 +385,6 @@ def test_a_broken_ntfy_never_touches_chats_or_the_gateway(env, monkeypatch, caps
             assert time.monotonic() - started < 8
 
     asyncio.run(flow(str(tmp_path / "no-ntfy-here"), "no ntfy program at"))
-    _cli(manager, izmir_cmd="status")
+    _cli(manager, sealish_cmd="status")
     assert "Notifications:    on (experimental)" in capsys.readouterr().out
     asyncio.run(flow(hangs, "not running yet"))

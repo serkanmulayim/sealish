@@ -1,11 +1,11 @@
-"""Izmir's encryption between the app and Izmir: AES-256-GCM envelopes, chunked files, the pairing handshake and the server keys.
+"""Sealish's encryption between the app and Sealish: AES-256-GCM envelopes, chunked files, the pairing handshake and the server keys.
 
 Every symmetric step is AES-256-GCM with a 12-byte random IV and a 16-byte tag; a sealed blob is
 ``IV | ciphertext | tag``. AAD strings bind each blob to its place (see docs/chapters/encryption-and-pairing-protocol.md#3-encryption) and
 are rebuilt by both sides, never sent. Pairing: P-256 ECDH (the app's ephemeral key with the server's static key
 from the QR, then with a server ephemeral key) and HKDF-SHA256; an optional passphrase (PBKDF2) is mixed into both
 pairing keys, so a QR alone cannot pair. Post-quantum mode (optional, per device) adds ML-KEM-1024 to every key
-agreement and ML-DSA-87 to every signature, derives with HKDF-SHA384, and names its strings ``izmir/v2``.
+agreement and ML-DSA-87 to every signature, derives with HKDF-SHA384, and names its strings ``ssmp/v2``.
 """
 
 import asyncio
@@ -31,20 +31,20 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 from cryptography.x509.oid import NameOID
 
-V = "izmir/v1"  # prefix of every AAD string and the HKDF salt
+V = "ssmp/v1"  # prefix of every AAD string and the HKDF salt
 KEY_BYTES = 32  # AES-256
 IV_BYTES = 12  # GCM's recommended IV size
 TAG_BYTES = 16  # full GCM tag
 CHUNK_BYTES = 64 * 1024  # plaintext bytes per file chunk
 SEALED_CHUNK_BYTES = IV_BYTES + CHUNK_BYTES + TAG_BYTES  # bytes per full encrypted chunk
-PAIR_PREFIX = "izmir1."  # pairing text (and QR content) prefix
-TLS_NAME = "izmir"  # the name in Izmir's self-signed certificate (proxies verify it as the origin's name)
+PAIR_PREFIX = "ssmp1."  # pairing text (and QR content) prefix
+TLS_NAME = "sealish"  # the name in Sealish's self-signed certificate (proxies verify it as the origin's name)
 QR_TLS_PROXY = 0x01  # pairing flag: HTTPS ends at a proxy; the app checks the certificate against public CAs
 QR_PASSPHRASE = 0x02  # pairing flag: pairing needs the passphrase; a 16-byte salt follows the flags byte
-QR_POST_QUANTUM = 0x04  # pairing flag: Izmir offers post-quantum pairing; a 48-byte key fingerprint ends the text
+QR_POST_QUANTUM = 0x04  # pairing flag: Sealish offers post-quantum pairing; a 48-byte key fingerprint ends the text
 QR_KNOWN_FLAGS = QR_TLS_PROXY | QR_PASSPHRASE | QR_POST_QUANTUM  # every flag defined; any other bit is refused
-PQ_V = "izmir/v2"  # post-quantum mode: prefix of its AAD and signed strings and its HKDF salt (binds the mode)
-PQ_FINGERPRINT_BYTES = 48  # SHA-384 of Izmir's ML-KEM public key followed by its ML-DSA public key
+PQ_V = "ssmp/v2"  # post-quantum mode: prefix of its AAD and signed strings and its HKDF salt (binds the mode)
+PQ_FINGERPRINT_BYTES = 48  # SHA-384 of Sealish's ML-KEM public key followed by its ML-DSA public key
 MLKEM_PUBLIC_BYTES = 1568  # ML-KEM-1024 public key
 MLKEM_CIPHERTEXT_BYTES = 1568  # ML-KEM-1024 ciphertext
 MLDSA_PUBLIC_BYTES = 2592  # ML-DSA-87 public key
@@ -68,27 +68,27 @@ def plain_ssl_context_class() -> type:
 
 async def https_self_check(host: str, port: int, cert_file: Path, timeout: float = 5.0,
                            token: str = "") -> Optional[str]:
-    """One real HTTPS request to Izmir's own health endpoint; None when it answers with its own certificate,
+    """One real HTTPS request to Sealish's own health endpoint; None when it answers with its own certificate,
     otherwise what failed, in words. Uses Python's own TLS (see [plain_ssl_context_class]), so a replaced
     ``ssl`` module cannot hide a server-side failure. ``token``: the passphrase token, when one is set."""
     target = "127.0.0.1" if host in ("", "0.0.0.0") else host
     try:
-        # Default client checks: the chain must lead to Izmir's own certificate, and the name must be TLS_NAME.
+        # Default client checks: the chain must lead to Sealish's own certificate, and the name must be TLS_NAME.
         context = plain_ssl_context_class()(ssl.PROTOCOL_TLS_CLIENT)
         context.load_verify_locations(cafile=str(cert_file))
     except (OSError, ssl.SSLError) as exc:
-        return f"Izmir's certificate {cert_file} cannot be read: {exc}"
+        return f"Sealish's certificate {cert_file} cannot be read: {exc}"
     try:
         reader, writer = await asyncio.wait_for(
             asyncio.open_connection(target, port, ssl=context, server_hostname=TLS_NAME), timeout)
     except ssl.SSLCertVerificationError as exc:
-        return f"something else answers on {target}:{port}: its certificate is not Izmir's ({exc.verify_message})"
+        return f"something else answers on {target}:{port}: its certificate is not Sealish's ({exc.verify_message})"
     except ssl.SSLError as exc:
         return f"the HTTPS handshake on {target}:{port} failed: {exc}"
     except (OSError, asyncio.TimeoutError) as exc:
         return f"nothing answers on {target}:{port} ({exc or 'timed out'})"
     try:
-        token_line = f"X-Izmir-Token: {token}\r\n" if token else ""
+        token_line = f"X-SSMP-Token: {token}\r\n" if token else ""
         writer.write(f"GET /v1/health HTTP/1.1\r\nHost: {TLS_NAME}\r\n{token_line}Connection: close\r\n\r\n".encode())
         await writer.drain()
         answer = await asyncio.wait_for(reader.read(64 * 1024), timeout)
@@ -106,7 +106,7 @@ async def https_self_check(host: str, port: int, cert_file: Path, timeout: float
         # The macOS truststore case looks like this: the handshake passes, then the server drops the connection.
         return (f"the server on {target}:{port} accepted HTTPS but closed the connection without answering"
                 f"{f' ({failure})' if failure else ''}; its TLS setup is broken")
-    if not answer.startswith(b"HTTP/1.1 200") or b'"izmir"' not in answer:
+    if not answer.startswith(b"HTTP/1.1 200") or b'"ssmp"' not in answer:
         status_line = answer.split(b"\r\n", 1)[0].decode(errors="replace")
         return f"unexpected answer from {target}:{port}: {status_line}"
     return None
@@ -150,7 +150,7 @@ def unseal(key: bytes, blob: bytes, aad: str) -> bytes:
 
 
 def hkdf(ikm: bytes, info: str) -> bytes:
-    """HKDF-SHA256 (salt "izmir/v1") → 32 bytes."""
+    """HKDF-SHA256 (salt "ssmp/v1") → 32 bytes."""
     return HKDF(algorithm=hashes.SHA256(), length=KEY_BYTES, salt=V.encode(), info=info.encode()).derive(ikm)
 
 
@@ -263,7 +263,7 @@ def passphrase_key(passphrase: str, salt: bytes) -> bytes:
 
 
 def api_token(psk: bytes) -> str:
-    """The token apps send (``X-Izmir-Token``) with unsigned calls when Izmir has a passphrase; derived from the
+    """The token apps send (``X-SSMP-Token``) with unsigned calls when Sealish has a passphrase; derived from the
     passphrase key, so it does not reveal the passphrase."""
     return b64e(hkdf(psk, "api-token"))
 
@@ -275,7 +275,7 @@ def pair_req_key(es: bytes, psk: bytes = b"") -> bytes:
 
 
 def pair_resp_key(es: bytes, ee: bytes, psk: bytes = b"") -> bytes:
-    """Key of Izmir's pairing answer, from both shared secrets (and the passphrase key, if any)."""
+    """Key of Sealish's pairing answer, from both shared secrets (and the passphrase key, if any)."""
     return hkdf(es + ee + psk, "pair-resp")
 
 
@@ -297,9 +297,9 @@ def wrap_keks_for(agree_public: bytes, device_id: str, keks: list[tuple[str, byt
             "keys": [{"id": i, "key": b64e(seal(wrap, k, device_kek_aad(i, device_id)))} for i, k in keks]}
 
 
-# -- signatures: the device signs every call with its hardware key, Izmir signs every answer with its pairing key --
+# -- signatures: the device signs every call with its hardware key, Sealish signs every answer with its pairing key --
 
-REQUEST_WINDOW_S = 300  # a signed request is accepted this many seconds around Izmir's clock
+REQUEST_WINDOW_S = 300  # a signed request is accepted this many seconds around Sealish's clock
 NONCE_BYTES = 16  # random bytes of a request nonce
 _ECDSA = ec.ECDSA(hashes.SHA256(), deterministic_signing=True)  # P-256 with SHA-256 (RFC 6979 nonces)
 
@@ -335,12 +335,12 @@ def ecdsa_ok(public: bytes, text: str, signature: str) -> bool:
 
 def pairing_text(app_address: str, code: str, server_public: bytes, tls_fingerprint: bytes, flags: int = 0,
                  salt: Optional[bytes] = None, pq_fingerprint: Optional[bytes] = None) -> str:
-    """The text a QR carries, kept short so the QR stays small: ``izmir1.`` + base64url of the bytes
+    """The text a QR carries, kept short so the QR stays small: ``ssmp1.`` + base64url of the bytes
     [address length][address, UTF-8][code, 9 ASCII bytes "XXXX-XXXX"][server public key, compressed, 33 bytes]
     [SHA-256 of the TLS certificate, 32 bytes][flags, 1 byte, only when not 0][passphrase salt, 16 bytes, only with
     [QR_PASSPHRASE]][post-quantum key fingerprint, 48 bytes, only with [QR_POST_QUANTUM]]. Without flags the app
     trusts only that certificate; with [QR_TLS_PROXY] it checks the certificate against public CAs for the
-    address's host. ``salt`` (a passphrase is set) adds [QR_PASSPHRASE]; ``pq_fingerprint`` (this Izmir has the
+    address's host. ``salt`` (a passphrase is set) adds [QR_PASSPHRASE]; ``pq_fingerprint`` (this Sealish has the
     post-quantum algorithms, see [pq_fingerprint]) adds [QR_POST_QUANTUM]."""
     address = app_address.encode()
     if salt is not None:
@@ -373,7 +373,7 @@ def parse_pairing(text: str) -> dict[str, Any]:
     base = 1 + n + 9 + 33 + 32
     flags = raw[base] if len(raw) > base else 0
     if flags & ~QR_KNOWN_FLAGS:
-        raise CryptoError("pairing text from a newer Izmir; update the app")
+        raise CryptoError("pairing text from a newer Sealish; update the app")
     salt_end = base + 1 + (SALT_BYTES if flags & QR_PASSPHRASE else 0)
     expected = (salt_end + (PQ_FINGERPRINT_BYTES if flags & QR_POST_QUANTUM else 0)) if flags else base
     if len(raw) != expected:
@@ -385,7 +385,7 @@ def parse_pairing(text: str) -> dict[str, Any]:
             "q": raw[salt_end:] if flags & QR_POST_QUANTUM else None}
 
 
-# -- post-quantum mode: ML-KEM-1024 and ML-DSA-87 next to P-256 (hybrid), HKDF-SHA384, strings under izmir/v2 -----
+# -- post-quantum mode: ML-KEM-1024 and ML-DSA-87 next to P-256 (hybrid), HKDF-SHA384, strings under ssmp/v2 -----
 
 def pq_available() -> bool:
     """True when this Python's ``cryptography`` has ML-KEM-1024 and ML-DSA-87 (it needs OpenSSL 3.5 or newer)."""
@@ -457,12 +457,12 @@ def mldsa_ok(public: bytes, text: str, signature: str) -> bool:
 
 
 def pq_fingerprint(kem_public: bytes, dsa_public: bytes) -> bytes:
-    """What the QR carries of Izmir's post-quantum keys: SHA-384 over the ML-KEM key followed by the ML-DSA key."""
+    """What the QR carries of Sealish's post-quantum keys: SHA-384 over the ML-KEM key followed by the ML-DSA key."""
     return hashlib.sha384(kem_public + dsa_public).digest()
 
 
 def pq_hkdf(ikm: bytes, info: str) -> bytes:
-    """HKDF-SHA384 (salt "izmir/v2") → 32 bytes: every key derived in post-quantum mode."""
+    """HKDF-SHA384 (salt "ssmp/v2") → 32 bytes: every key derived in post-quantum mode."""
     return HKDF(algorithm=hashes.SHA384(), length=KEY_BYTES, salt=PQ_V.encode(), info=info.encode()).derive(ikm)
 
 
@@ -473,26 +473,26 @@ def pq_digest(*parts: str) -> str:
 
 def pq_pair_req_aad(app_epk: str, kem_ct: str, kem_epk: str) -> str:
     """AAD of the app's post-quantum pairing request: its one-time P-256 key, and a digest of the ML-KEM ciphertext
-    for Izmir and of the app's one-time ML-KEM key (all base64url, as sent)."""
+    for Sealish and of the app's one-time ML-KEM key (all base64url, as sent)."""
     return f"{PQ_V}|pair|req|{app_epk}|{pq_digest(kem_ct, kem_epk)}"
 
 
 def pq_pair_resp_aad(app_epk: str, server_epk: str, kem_ct: str, kem_epk: str, server_kem_ct: str,
                      caps: list[str]) -> str:
-    """AAD of Izmir's post-quantum pairing answer: both one-time P-256 keys and a digest of all ML-KEM values and
-    of the capability list as Izmir read it from the request (joined with ","), so the app only opens an answer
+    """AAD of Sealish's post-quantum pairing answer: both one-time P-256 keys and a digest of all ML-KEM values and
+    of the capability list as Sealish read it from the request (joined with ","), so the app only opens an answer
     made for the capabilities it sent."""
     return f"{PQ_V}|pair|resp|{app_epk}|{server_epk}|{pq_digest(kem_ct, kem_epk, server_kem_ct, ','.join(caps))}"
 
 
 def pq_pair_req_key(es: bytes, ps: bytes, psk: bytes = b"") -> bytes:
     """Key of the app's post-quantum pairing request: the P-256 secret ``es``, the ML-KEM secret ``ps`` (sealed to
-    Izmir's ML-KEM key) and the passphrase key, if any. Reading it needs both of Izmir's private keys."""
+    Sealish's ML-KEM key) and the passphrase key, if any. Reading it needs both of Sealish's private keys."""
     return pq_hkdf(es + ps + psk, "pair-req")
 
 
 def pq_pair_resp_key(es: bytes, ee: bytes, ps: bytes, pe: bytes, psk: bytes = b"") -> bytes:
-    """Key of Izmir's post-quantum pairing answer: both P-256 secrets, both ML-KEM secrets (``pe``: sealed to the
+    """Key of Sealish's post-quantum pairing answer: both P-256 secrets, both ML-KEM secrets (``pe``: sealed to the
     app's one-time ML-KEM key) and the passphrase key, if any."""
     return pq_hkdf(es + ee + ps + pe + psk, "pair-resp")
 
@@ -529,7 +529,7 @@ def pq_request_string(method: str, path: str, timestamp: str, nonce: str, body: 
 
 
 def pq_response_string(nonce: str, status: int, body: bytes) -> str:
-    """What both of Izmir's answer signatures cover for a post-quantum device."""
+    """What both of Sealish's answer signatures cover for a post-quantum device."""
     return f"{PQ_V}|resp|{nonce}|{status}|{pq_body_hash(body)}"
 
 
@@ -618,18 +618,18 @@ class Keyring:
 
     @property
     def tls_path(self) -> Path:
-        """Where Izmir's certificate (and its key) is kept; created on first use."""
+        """Where Sealish's certificate (and its key) is kept; created on first use."""
         return self._tls_file()
 
     def tls_context(self) -> ssl.SSLContext:
-        """Server TLS context with Izmir's own certificate (apps pin it; no certificate authority)."""
+        """Server TLS context with Sealish's own certificate (apps pin it; no certificate authority)."""
         plain = plain_ssl_context_class()
         context = plain(ssl.PROTOCOL_TLS_SERVER)
         # TLS 1.3 only. Set through the C base class: ssl.py's own setter looks up the module's (possibly
         # replaced) SSLContext and recurses.
         super(plain, plain).minimum_version.__set__(context, ssl.TLSVersion.TLSv1_3)
         if context.minimum_version != ssl.TLSVersion.TLSv1_3:
-            raise RuntimeError("izmir: this Python cannot limit HTTPS to TLS 1.3; Izmir needs TLS 1.3.")
+            raise RuntimeError("sealish: this Python cannot limit HTTPS to TLS 1.3; Sealish needs TLS 1.3.")
         context.load_cert_chain(self._tls_file())
         return context
 
@@ -645,7 +645,7 @@ class Keyring:
         return public_bytes(self.static)
 
     def _pq_keys(self) -> tuple[Any, Any]:
-        """Izmir's post-quantum private keys (ML-KEM-1024, ML-DSA-87); their seed files (0600, next to
+        """Sealish's post-quantum private keys (ML-KEM-1024, ML-DSA-87); their seed files (0600, next to
         ``server_key.pem``) are created on first use."""
         if self._pq is None:
             self._pq = (mlkem_private(self._secret_file("server_mlkem.key", lambda: secrets.token_bytes(64))),
@@ -654,17 +654,17 @@ class Keyring:
 
     @property
     def pq_kem(self) -> Any:
-        """Izmir's ML-KEM-1024 private key: post-quantum pairing requests are sealed to it."""
+        """Sealish's ML-KEM-1024 private key: post-quantum pairing requests are sealed to it."""
         return self._pq_keys()[0]
 
     @property
     def pq_dsa(self) -> Any:
-        """Izmir's ML-DSA-87 private key: signs every answer to a post-quantum device."""
+        """Sealish's ML-DSA-87 private key: signs every answer to a post-quantum device."""
         return self._pq_keys()[1]
 
     @property
     def pq_public(self) -> tuple[bytes, bytes]:
-        """Izmir's post-quantum public keys (ML-KEM-1024, ML-DSA-87), as apps download them."""
+        """Sealish's post-quantum public keys (ML-KEM-1024, ML-DSA-87), as apps download them."""
         return mlkem_public(self.pq_kem), mldsa_public(self.pq_dsa)
 
     @property

@@ -1,7 +1,8 @@
-"""Shared crypto test vectors for Izmir and its apps (fixed keys and IVs, so every implementation must match).
+"""Shared crypto test vectors for Sealish and its apps (fixed keys and IVs, so every implementation must match).
 
-Run ``python tests/vectors.py`` (with ``cryptography`` installed) to rewrite ``tests/vectors.json``; apps copy that
-file into their own tests. ``check`` recomputes every value with the plugin's crypto module.
+The vectors are owned by Sealwing (``tests/vectors/ssmp-vectors.json`` there): Sealish and the apps copy that file.
+Run ``python tests/vectors.py`` (with ``cryptography`` installed) after copying it: the file must come out unchanged,
+or a string in the code differs from the protocol. ``check`` recomputes every value with the plugin's crypto module.
 """
 
 import hashlib
@@ -12,12 +13,12 @@ import unicodedata
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent  # tests folder
-PROXY_ADDRESS = "izmir.example.com:443"  # the address in the pairing texts of the HTTPS proxy route
+PROXY_ADDRESS = "ssmp.example.com:443"  # the address in the pairing texts of the HTTPS proxy route
 
 
 def load_crypto():
     """The plugin's crypto.py as a standalone module (it has no package imports)."""
-    spec = importlib.util.spec_from_file_location("izmir_crypto_vectors", HERE.parent / "crypto.py")
+    spec = importlib.util.spec_from_file_location("sealish_crypto_vectors", HERE.parent / "crypto.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -138,7 +139,7 @@ def build_refused(c, v: dict) -> dict:
         unseal_case("a tag byte changed", flip(sealed, -1)),
         unseal_case("an IV byte changed", flip(sealed, 0)),
         unseal_case("another key", sealed, key=_hex(2, 32).hex()),
-        unseal_case("other additional data", sealed, aad="izmir/v1|other"),
+        unseal_case("other additional data", sealed, aad="ssmp/v1|other"),
         unseal_case("the last byte cut off", sealed[:-1]),
         unseal_case("shorter than an IV and a tag", sealed[:c.IV_BYTES + c.TAG_BYTES - 1]),
         unseal_case("empty", b""),
@@ -220,7 +221,7 @@ def build_refused(c, v: dict) -> dict:
     texts = [
         ("empty", ""),
         ("the prefix alone", c.PAIR_PREFIX),
-        ("another prefix", "izmir2." + c.b64e(raw)),
+        ("another prefix", "ssmp2." + c.b64e(raw)),
         ("not base64", c.PAIR_PREFIX + "***"),
         ("one byte", text(raw[:1])),
         ("cut in half", text(raw[:len(raw) // 2])),
@@ -312,8 +313,8 @@ def build(c, previous: dict | None = None) -> dict:
     from cryptography.hazmat.primitives.asymmetric import ec
     v: dict = {}
     key, iv = _hex(1, 32), _hex(100, 12)
-    v["aes_gcm"] = {"key": key.hex(), "iv": iv.hex(), "aad": "izmir/v1|test", "plaintext": "hello izmir",
-                    "sealed": c.seal(key, b"hello izmir", "izmir/v1|test", iv).hex()}
+    v["aes_gcm"] = {"key": key.hex(), "iv": iv.hex(), "aad": "ssmp/v1|test", "plaintext": "hello ssmp",
+                    "sealed": c.seal(key, b"hello ssmp", "ssmp/v1|test", iv).hex()}
     v["hkdf"] = {"ikm": _hex(7, 32).hex(), "info": "device", "okm": c.hkdf(_hex(7, 32), "device").hex()}
 
     # Message envelope with a fixed DEK and IVs.
@@ -395,7 +396,7 @@ def build(c, previous: dict | None = None) -> dict:
                                                   _hex(200, 32), c.QR_TLS_PROXY, salt=salt),
     }
 
-    # Signatures: a call signed by the device's signing key, and Izmir's answer signed by its pairing key
+    # Signatures: a call signed by the device's signing key, and Sealish's answer signed by its pairing key
     # (deterministic ECDSA here, so the file is reproducible; apps must accept any valid signature).
     path, stamp, nonce = "/v1/p/default/cards/msg-00000001/answer?x=1", "1000", c.b64e(_hex(210, 16))
     req_body, resp_body = b'{"value":"yes"}', b'{"message":{"id":"msg-00000001"}}'

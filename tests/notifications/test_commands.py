@@ -1,4 +1,4 @@
-"""`hermes izmir ntfy`, the status line and the setup question: Tailscale is read (never changed), nothing is
+"""`hermes sealish ntfy`, the status line and the setup question: Tailscale is read (never changed), nothing is
 asked, and every state is said in words. Tailscale's command line is a stand-in script here.
 """
 
@@ -10,7 +10,7 @@ import re
 import httpx
 
 from helpers import APP_URL, messages, module, ready, script, turn_on
-from test_izmir import _adapter, _cli, _pair_code, _paired
+from test_sealish import _adapter, _cli, _pair_code, _paired
 
 CONNECTED = {"BackendState": "Running", "Self": {"DNSName": "My-Hermes.Example.ts.net."}}  # what Tailscale answers
 
@@ -25,8 +25,8 @@ def _tailscale(tmp_path, monkeypatch, answer=CONNECTED, code: int = 0) -> None:
 
 
 def _ntfy(manager, state=None, program=None) -> None:
-    """Run `hermes izmir ntfy [state]`."""
-    _cli(manager, izmir_cmd="ntfy", state=state, program=program)
+    """Run `hermes sealish ntfy [state]`."""
+    _cli(manager, sealish_cmd="ntfy", state=state, program=program)
 
 
 def test_ntfy_on_off_and_the_status_line(env, monkeypatch, capsys, tmp_path, ntfy_program):
@@ -36,14 +36,14 @@ def test_ntfy_on_off_and_the_status_line(env, monkeypatch, capsys, tmp_path, ntf
     cfg = module(manager, "notifications.settings")
     monkeypatch.setattr("builtins.input", lambda q: (_ for _ in ()).throw(AssertionError("nothing may be asked")))
     capsys.readouterr()
-    _cli(manager, izmir_cmd="status")
-    assert "Notifications:    off (turn on: hermes izmir ntfy on; experimental)" in capsys.readouterr().out
+    _cli(manager, sealish_cmd="status")
+    assert "Notifications:    off (turn on: hermes sealish ntfy on; experimental)" in capsys.readouterr().out
     _tailscale(tmp_path, monkeypatch)
     _ntfy(manager, "on", program=ntfy_program)
     out = capsys.readouterr().out
     settings = cfg.load()
     assert settings == cfg.Settings(True, "https://my-hermes.example.ts.net:8443", 2586, ntfy_program)
-    assert f"Push notifications through ntfy (experimental): on, for every profile Izmir serves. Details: {cfg.DOCS_URL}" in out
+    assert f"Push notifications through ntfy (experimental): on, for every profile Sealish serves. Details: {cfg.DOCS_URL}" in out
     assert "tailscale serve --bg --https=8443 http://127.0.0.1:2586" in out
     assert "open it and turn on HTTPS certificates; the command then finishes by itself" in out
     assert "public in certificate logs" in out and "Restart the gateway to apply: hermes gateway restart" in out
@@ -103,7 +103,7 @@ def test_ntfy_on_needs_tailscale(env, monkeypatch, capsys, tmp_path):
 
 
 def test_the_setup_question_follows_the_tailscale_choice(env, monkeypatch, capsys, tmp_path):
-    """`hermes izmir setup`: after the choice "Tailscale or an SSH tunnel" the notifications are offered only when
+    """`hermes sealish setup`: after the choice "Tailscale or an SSH tunnel" the notifications are offered only when
     Tailscale is connected on this machine; the other routes never offer them. One question, yes or no."""
     _, manager, _ = env
     cfg = module(manager, "notifications.settings")
@@ -157,13 +157,13 @@ def test_the_setup_question_follows_the_tailscale_choice(env, monkeypatch, capsy
     assert not cfg.load().enabled
     # Routes 2 and 3: never offered.
     _tailscale(tmp_path, monkeypatch)
-    for route, address in (("2", "192.168.1.20:8790"), ("3", "izmir.example.com")):
+    for route, address in (("2", "192.168.1.20:8790"), ("3", "sealish.example.com")):
         out = run(route, address)
         assert questions() == [] and "Push notifications through ntfy" not in out, route
 
 
 def test_ntfy_test_and_status_with_a_running_gateway(env, monkeypatch, capsys, ntfy_program):
-    """`hermes izmir ntfy test`: says that the server refuses others, posts to every phone that has notifications on,
+    """`hermes sealish ntfy test`: says that the server refuses others, posts to every phone that has notifications on,
     and says when the phones' HTTPS address does not answer. `status` shows what the gateway knows."""
     registry, manager, _ = env
     settings = turn_on(manager, ntfy_program)
@@ -179,7 +179,7 @@ def test_ntfy_test_and_status_with_a_running_gateway(env, monkeypatch, capsys, n
                 capsys.readouterr()
                 await asyncio.to_thread(_ntfy, manager, "test")
                 out = capsys.readouterr().out
-                assert "The ntfy server refuses posts without Izmir's account." in out
+                assert "The ntfy server refuses posts without Sealish's account." in out
                 assert "No phone has its notifications on" in out
                 details = (await http.put("/v1/notifications", json={"client": "purpie", "platform": "android"})).json()["ntfy"]
                 await asyncio.to_thread(_ntfy, manager, "test")
@@ -188,7 +188,7 @@ def test_ntfy_test_and_status_with_a_running_gateway(env, monkeypatch, capsys, n
                 assert [m["message"] for m in await messages(settings.url, details["topic"])] == ["You have messages in Purpie"]
                 # The Tailscale address of these tests does not exist: said, with the line to run.
                 assert f"{APP_URL} does not answer from this machine" in out and "tailscale serve --bg --https=8443" in out
-                await asyncio.to_thread(_cli, manager, izmir_cmd="status")
+                await asyncio.to_thread(_cli, manager, sealish_cmd="status")
                 assert re.search(r"Notifications:    on \(experimental\): phones reach ntfy at .*; ntfy runs", capsys.readouterr().out)
         finally:
             await adapter.disconnect()
@@ -198,7 +198,7 @@ def test_ntfy_test_and_status_with_a_running_gateway(env, monkeypatch, capsys, n
     _ntfy(manager, "test")
     out = capsys.readouterr().out
     assert "Not sent: the ntfy server did not answer the access check" in out and "Is the gateway running?" in out
-    _cli(manager, izmir_cmd="status")
+    _cli(manager, sealish_cmd="status")
     assert "ntfy starts with the gateway" in capsys.readouterr().out
     module(manager, "notifications.settings").save(enabled=False)
     _ntfy(manager, "test")
@@ -221,16 +221,17 @@ def test_settings_topics_and_the_fixed_lists(env):
     for url in bad:
         assert cfg.Settings(True, url, 2586, "").problem, url
     assert cfg.Settings(True, good[0], 0, "").problem and cfg.Settings(True, good[0], 70000, "").problem
-    # Topics: Izmir's prefix and random characters, never the same twice, and nothing else counts as one.
+    # Topics: Sealish's prefix and random characters, never the same twice, and nothing else counts as one.
     topics = {cfg.new_topic() for _ in range(500)}
-    assert len(topics) == 500 and all(cfg.TOPIC_RE.match(t) and t.startswith("izmir-") and len(t) == 18 for t in topics)
-    for other in ("izmir-", "izmir-short", "izmir-UPPERCASE12", "other-abcdefghijkl", "izmir-abcdefghijkl/x", "izmir-*",
-                  "izmir-abcdefghijkl\n"):
+    assert len(topics) == 500
+    assert all(cfg.TOPIC_RE.match(t) and t.startswith("sealish-") and len(t) == 20 for t in topics)
+    for other in ("sealish-", "sealish-short", "sealish-UPPERCASE12", "other-abcdefghijkl", "sealish-abcdefghijkl/x",
+                  "sealish-*", "sealish-abcdefghijkl\n"):
         assert not cfg.TOPIC_RE.match(other), other
-    # A post to something that is not one of Izmir's topics is never made.
+    # A post to something that is not one of Sealish's topics is never made.
     notifier = module(manager, "notifications.notifier")
-    assert asyncio.run(notifier.publish("http://127.0.0.1:9", "other-topic", "purpie", "x")) == (False, "not a topic of Izmir")
-    assert asyncio.run(notifier.publish("http://127.0.0.1:9", "izmir-abcdefghijkl\n", "purpie", "x")) == (False, "not a topic of Izmir")
+    assert asyncio.run(notifier.publish("http://127.0.0.1:9", "other-topic", "purpie", "x")) == (False, "not a topic of Sealish")
+    assert asyncio.run(notifier.publish("http://127.0.0.1:9", "sealish-abcdefghijkl\n", "purpie", "x")) == (False, "not a topic of Sealish")
     # The account's secret: long, made once, readable by the owner only.
     secret = cfg.secret()
     assert len(secret) >= 32 and cfg.secret() == secret

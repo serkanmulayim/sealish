@@ -12,7 +12,7 @@ from gateway.session_context import get_session_env
 
 logger = logging.getLogger(__name__)
 
-PLATFORM = "izmir"  # platform name registered by this plugin
+PLATFORM = "sealish"  # platform name registered by this plugin
 
 
 @dataclass
@@ -87,7 +87,7 @@ class MetricsCollector:
             try:
                 self._sink(chat_id, turn)
             except Exception:
-                logger.warning("izmir: metrics sink failed", exc_info=True)
+                logger.warning("sealish: metrics sink failed", exc_info=True)
 
 
 collector = MetricsCollector()  # one per process; hooks are registered once per plugin load

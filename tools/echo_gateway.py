@@ -1,11 +1,11 @@
-"""Dev tool: run the real Izmir adapter and server with an echo instead of a model, to test apps without an LLM.
+"""Dev tool: run the real Sealish adapter and server with an echo instead of a model, to test apps without an LLM.
 
 Loads the plugin through Hermes's own plugin loader in a throwaway Hermes home, prints a pairing QR and text, and
 answers every message with typing, an echo reply and made-up statistics. Send "approve" for an approval
 card or "choose" for a multiple-choice card. Run it with a Python that has
 Hermes and aiohttp, from a hermes-agent checkout:
 
-    python ../izmir/tools/echo_gateway.py --port 8790 [--home /tmp/izmir-echo]
+    python ../sealish/tools/echo_gateway.py --port 8790 [--home /tmp/sealish-echo]
 """
 
 import argparse
@@ -29,26 +29,26 @@ def main() -> None:
     parser.add_argument("--home", default="", help="Hermes home to use (default: a new temp folder)")
     parser.add_argument("--delay", type=float, default=1.5, help="seconds of 'typing' before each reply")
     parser.add_argument("--pair-limit", type=int, default=0,
-                        help="pairing attempts allowed per minute (default: Izmir's own; test runs pair more often)")
+                        help="pairing attempts allowed per minute (default: Sealish's own; test runs pair more often)")
     parser.add_argument("--notifications", default="", metavar="URL",
                         help="turn the ntfy notifications on with this address for phones (https://<name>.ts.net:8443) "
                              "and no ntfy program: phones get their topic, nothing is ever posted")
     parser.add_argument("--ecc-only-phones", action="store_true",
-                        help="allow phones that pair with P-256 only, as `hermes izmir setup --ecc-only-phones` "
+                        help="allow phones that pair with P-256 only, as `hermes sealish setup --ecc-only-phones` "
                              "(refused by default; test runs pair such a phone too)")
     args = parser.parse_args()
 
-    home = Path(args.home or tempfile.mkdtemp(prefix="izmir-echo-"))
+    home = Path(args.home or tempfile.mkdtemp(prefix="sealish-echo-"))
     (home / "plugins" / "platforms").mkdir(parents=True, exist_ok=True)
-    link = home / "plugins" / "platforms" / "izmir"
+    link = home / "plugins" / "platforms" / "sealish"
     if not link.exists():
         link.symlink_to(PLUGIN_DIR)
-    (home / "config.yaml").write_text("plugins:\n  enabled:\n    - izmir\n")
-    os.environ.update(HERMES_HOME=str(home), IZMIR_ENABLED="true", IZMIR_NAME="Echo Hermes")
+    (home / "config.yaml").write_text("plugins:\n  enabled:\n    - sealish\n")
+    os.environ.update(HERMES_HOME=str(home), SEALISH_ENABLED="true", SEALISH_NAME="Echo Hermes")
     if args.notifications:
-        # Izmir's notification settings as `hermes izmir ntfy on` saves them, with a program that does not exist:
+        # Sealish's notification settings as `hermes sealish ntfy on` saves them, with a program that does not exist:
         # the switch, the topics and the test's "not sent" answer work, and no ntfy server is started.
-        ntfy = home / "plugin-data" / "izmir" / "ntfy"
+        ntfy = home / "plugin-data" / "sealish" / "ntfy"
         ntfy.mkdir(parents=True, exist_ok=True)
         (ntfy / "settings.json").write_text(json.dumps(
             {"enabled": True, "app_url": args.notifications, "port": 2586, "program": str(ntfy / "no-ntfy-program")}))
@@ -60,10 +60,10 @@ def main() -> None:
     from hermes_cli.lifecycle import invoke_hook
 
     manager = get_plugin_manager()
-    adapter = platform_registry.get("izmir").adapter_factory(
+    adapter = platform_registry.get("sealish").adapter_factory(
         PlatformConfig(enabled=True, extra={"host": args.host, "port": str(args.port)}))
 
-    # Izmir's store module, whatever name the loader gave the package.
+    # Sealish's store module, whatever name the loader gave the package.
     store = next(m for m in list(sys.modules.values()) if hasattr(m, "devices_store") and hasattr(m, "Store"))
     if args.ecc_only_phones:
         shared = store.load_shared_config() or {}
@@ -71,11 +71,11 @@ def main() -> None:
                                  allow_ecc_only_phones=True)
 
     if args.pair_limit:
-        # Izmir's server module as the plugin loader named it: raise its limit on pairing attempts.
+        # Sealish's server module as the plugin loader named it: raise its limit on pairing attempts.
         servers = [m for m in list(sys.modules.values()) if getattr(m, "__file__", None)
                    and Path(m.__file__).resolve() == PLUGIN_DIR / "server.py"]
         if not servers:
-            raise SystemExit("--pair-limit: Izmir's server module is not loaded.")
+            raise SystemExit("--pair-limit: Sealish's server module is not loaded.")
         for module in servers:
             module.PAIR_LIMIT = (args.pair_limit, module.PAIR_LIMIT[1])
 
@@ -117,13 +117,13 @@ def main() -> None:
             answer = (f"**Echo:** {text}\n\n| words | characters |\n|---|---|\n| {len(text.split())} | {len(text)} |"
                       if not text.startswith("/") else f"`{text.split()[0]}` would run on a real Hermes.")
             await adapter.send(chat, answer)
-            os.environ.update(HERMES_SESSION_PLATFORM="izmir", HERMES_SESSION_CHAT_ID=chat)
+            os.environ.update(HERMES_SESSION_PLATFORM="sealish", HERMES_SESSION_CHAT_ID=chat)
             t0 = time.time()
-            invoke_hook("post_api_request", platform="izmir", model="echo-1", context_length=128_000,
+            invoke_hook("post_api_request", platform="sealish", model="echo-1", context_length=128_000,
                         started_at=t0 - args.delay, first_chunk_at=t0 - args.delay + 0.3,
                         usage={"prompt_tokens": 1200 + len(text), "output_tokens": 40, "input_tokens": 200,
                                "cache_read_tokens": 1000})
-            await asyncio.to_thread(invoke_hook, "post_llm_call", platform="izmir")
+            await asyncio.to_thread(invoke_hook, "post_llm_call", platform="sealish")
 
         asyncio.get_running_loop().create_task(reply())
 
@@ -133,13 +133,13 @@ def main() -> None:
         """Connect, show a pairing code, serve until interrupted."""
         if not await adapter.connect():
             sys.exit(f"could not listen on {args.host}:{args.port}")
-        print(f"Echo Hermes (Izmir) on https://{args.host}:{adapter.port}  home={home}", flush=True)
+        print(f"Echo Hermes (Sealish) on https://{args.host}:{adapter.port}  home={home}", flush=True)
         # A new pairing code ends the earlier ones. A test run made its codes before a restart of this gateway,
         # so the open codes are put back after this start's own code.
         codes = store.devices_store()
         try:
             open_codes = [tuple(r) for r in codes._db.execute("SELECT code_hash, expires, attempts FROM pair_codes")]
-            manager._cli_commands["izmir"]["handler_fn"](type("Args", (), {"izmir_cmd": "pair"})())
+            manager._cli_commands["sealish"]["handler_fn"](type("Args", (), {"sealish_cmd": "pair"})())
             with codes._lock:
                 codes._db.executemany("INSERT OR IGNORE INTO pair_codes (code_hash, expires, attempts) "
                                       "VALUES (?, ?, ?)", open_codes)

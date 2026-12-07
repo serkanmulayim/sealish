@@ -1,4 +1,4 @@
-"""A reference Izmir app in Python: pairing handshake, encrypted messages, titles and files.
+"""A reference Sealish app in Python: pairing handshake, encrypted messages, titles and files.
 
 Used by the tests to play the phone; it also documents, in code, what an app has to do.
 """
@@ -14,7 +14,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 
 
 class Signer(httpx.Auth):
-    """Signs every call with the device's signing key and checks Izmir's signature on every answer."""
+    """Signs every call with the device's signing key and checks Sealish's signature on every answer."""
 
     requires_request_body = True  # the signature covers the body
     requires_response_body = True  # so does the answer's
@@ -23,31 +23,31 @@ class Signer(httpx.Auth):
         self.app = app  # the paired app whose keys sign
 
     def auth_flow(self, request: httpx.Request):
-        """Add the signature headers, send, then verify the answer (CryptoError if it is not Izmir's)."""
+        """Add the signature headers, send, then verify the answer (CryptoError if it is not Sealish's)."""
         if request.url.path == "/v1/pair":  # the only call a paired app never signs (health is signed, as in apps)
             yield request
             return
         c = self.app.c
         timestamp, nonce = str(int(time.time()) + self.app.clock_offset), c.b64e(secrets.token_bytes(c.NONCE_BYTES))
-        request.headers.update({"X-Izmir-Device": self.app.device_id, "X-Izmir-Time": timestamp,
-                                "X-Izmir-Nonce": nonce})
-        pq = self.app.pq  # a post-quantum pairing: both signatures, over the izmir/v2 strings
+        request.headers.update({"X-SSMP-Device": self.app.device_id, "X-SSMP-Time": timestamp,
+                                "X-SSMP-Nonce": nonce})
+        pq = self.app.pq  # a post-quantum pairing: both signatures, over the ssmp/v2 strings
         text = (c.pq_request_string if pq else c.request_string)(
             request.method, request.url.raw_path.decode(), timestamp, nonce, request.content)
-        request.headers["X-Izmir-Signature"] = c.ecdsa_sign(self.app.sign_key, text)
+        request.headers["X-SSMP-Signature"] = c.ecdsa_sign(self.app.sign_key, text)
         if pq and self.app.send_pq_signature:
-            request.headers["X-Izmir-Signature-PQ"] = c.mldsa_sign(self.app.dsa_key, text)
+            request.headers["X-SSMP-Signature-PQ"] = c.mldsa_sign(self.app.dsa_key, text)
         response = yield request
         answer = (c.pq_response_string if pq else c.response_string)(nonce, response.status_code, response.content)
-        if not c.ecdsa_ok(self.app.server_key, answer, response.headers.get("X-Izmir-Signature", "")):
+        if not c.ecdsa_ok(self.app.server_key, answer, response.headers.get("X-SSMP-Signature", "")):
             raise c.CryptoError(f"unsigned or changed answer (HTTP {response.status_code})")
-        if pq and not c.mldsa_ok(self.app.server_dsa, answer, response.headers.get("X-Izmir-Signature-PQ", "")):
-            raise c.CryptoError(f"answer without Izmir's ML-DSA signature (HTTP {response.status_code})")
+        if pq and not c.mldsa_ok(self.app.server_dsa, answer, response.headers.get("X-SSMP-Signature-PQ", "")):
+            raise c.CryptoError(f"answer without Sealish's ML-DSA signature (HTTP {response.status_code})")
 
 
 class App:
     """One paired app: its device id, its two key pairs (stand-ins for hardware-held keys) and the KEKs, talking
-    to Izmir through an httpx.AsyncClient."""
+    to Sealish through an httpx.AsyncClient."""
 
     def __init__(self, http, crypto, caps: Optional[list[str]] = None) -> None:
         self.caps = caps  # capabilities the app lists when pairing (crypto.PQ_CAPS); None = an older app, no list
@@ -55,15 +55,15 @@ class App:
         self.send_pq_signature = True  # tests turn it off to send only the ECDSA signature
         self.kem_key: Any = None  # post-quantum: the device's ML-KEM-1024 key (KEKs are also locked to it)
         self.dsa_key: Any = None  # post-quantum: the device's ML-DSA-87 key (also signs every call)
-        self.server_dsa = b""  # post-quantum: Izmir's ML-DSA-87 public key, checked against the QR fingerprint
+        self.server_dsa = b""  # post-quantum: Sealish's ML-DSA-87 public key, checked against the QR fingerprint
         self.http = http  # httpx.AsyncClient with base_url set
         if http is not None:
-            http.headers["X-Izmir-Protocol"] = "1"  # the protocol this client speaks
+            http.headers["X-SSMP-Protocol"] = "1"  # the protocol this client speaks
         self.c = crypto  # the plugin's crypto module (same code the server uses)
         self.device_id = ""  # this app's id on the server
         self.agree_key = ec.generate_private_key(ec.SECP256R1())  # KEKs are locked to it
         self.sign_key = ec.generate_private_key(ec.SECP256R1())  # signs every call
-        self.server_key = b""  # Izmir's pairing key from the QR; checks every answer
+        self.server_key = b""  # Sealish's pairing key from the QR; checks every answer
         self.keks: dict[str, bytes] = {}  # kek id → key
         self.current = ""  # KEK for new items
         self.clock_offset = 0  # seconds added to this computer's clock (tests move it)
@@ -91,7 +91,7 @@ class App:
         data = self.parse(text)
         psk = self.c.passphrase_key(passphrase, data["s"]) if passphrase is not None and data["s"] else b""
         self.server_key = data["k"]
-        headers = {"X-Izmir-Token": self.c.api_token(psk)} if psk else {}
+        headers = {"X-SSMP-Token": self.c.api_token(psk)} if psk else {}
         eph = ec.generate_private_key(ec.SECP256R1())
         epk = self.c.b64e(self.c.public_bytes(eph))
         es = self.c.ecdh(eph, self.c.load_public(self.server_key))
@@ -102,7 +102,7 @@ class App:
             fields["caps"] = list(self.caps)
         pq = data["q"] is not None and self.pq_capable() and not force_classic
         if pq:
-            # Izmir's post-quantum keys are downloaded and must hash to the fingerprint from the QR; nothing is
+            # Sealish's post-quantum keys are downloaded and must hash to the fingerprint from the QR; nothing is
             # sealed to them before that check.
             r = await self.http.get("/v1/pq-keys", headers=headers)
             if r.status_code != 200:
@@ -110,7 +110,7 @@ class App:
             keys = swap_keys(r.json()) if swap_keys else r.json()
             server_kem, server_dsa = self.c.b64d(keys["kem"]), self.c.b64d(keys["dsa"])
             if self.c.pq_fingerprint(server_kem, server_dsa) != data["q"]:
-                raise self.c.CryptoError("Izmir's post-quantum keys do not match the QR")
+                raise self.c.CryptoError("Sealish's post-quantum keys do not match the QR")
             import secrets as _secrets
             self.kem_key = self.c.mlkem_private(_secrets.token_bytes(64))
             self.dsa_key = self.c.mldsa_private(_secrets.token_bytes(32))
@@ -172,7 +172,7 @@ class App:
                                 lambda k: self.c.msg_aad(conv, mid, sender, mtype, k))
 
     async def send(self, profile: str, conv: str, text: str, mid: Optional[str] = None, follow_keys: bool = True):
-        """Send a text message; returns the httpx response. Refused with ``old_key`` (Izmir rotated its KEK since
+        """Send a text message; returns the httpx response. Refused with ``old_key`` (Sealish rotated its KEK since
         this app fetched the keys), the app fetches the keys and sends it once more, sealed with the new KEK;
         ``follow_keys`` False returns the refusal instead."""
         mid = mid or uuid.uuid4().hex

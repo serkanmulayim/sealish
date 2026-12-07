@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 
 
 def headers(client: cfg.Client, password: str) -> dict[str, str]:
-    """The headers of a notification: the client's fixed title and tap link, and Izmir's account."""
+    """The headers of a notification: the client's fixed title and tap link, and Sealish's account."""
     out = {"Title": client.title, "Content-Type": "text/plain; charset=utf-8",
            "Authorization": "Basic " + base64.b64encode(f"{cfg.ACCOUNT}:{password}".encode()).decode()}
     if client.click:
@@ -34,11 +34,11 @@ def headers(client: cfg.Client, password: str) -> dict[str, str]:
 
 async def publish(url: str, topic: str, client_id: str, password: str) -> tuple[bool, str]:
     """Post the fixed notification of a client to one topic: (True, "") or (False, why not). Never raises."""
-    if not cfg.TOPIC_RE.match(topic):  # only topics Izmir made
-        return False, "not a topic of Izmir"
+    if not cfg.TOPIC_RE.match(topic):  # only topics Sealish made
+        return False, "not a topic of Sealish"
     client = cfg.client_of(client_id)[1]
     try:
-        import aiohttp  # comes with Hermes's [messaging] extra, like Izmir's server
+        import aiohttp  # comes with Hermes's [messaging] extra, like Sealish's server
         timeout = aiohttp.ClientTimeout(total=cfg.TIMEOUT_S)
         async with aiohttp.ClientSession(timeout=timeout) as session:  # trust_env is off: no proxy from the environment
             async with session.post(f"{url}/{topic}", data=client.text.encode(), headers=headers(client, password),
@@ -102,7 +102,7 @@ class Notifier:
             return
         if self.settings.problem:
             cfg.write_state("problem", self.settings.problem)
-            logger.error("[izmir] notifications are off: %s", self.settings.problem)
+            logger.error("[sealish] notifications are off: %s", self.settings.problem)
             return
         self.server = NtfyServer(self.settings)
         self._starting = asyncio.get_running_loop().create_task(self.server.start(self._iphones()))
@@ -162,11 +162,11 @@ class Notifier:
                 sent, problem = await publish(self.server.url, row["topic"], row["client"], password)
                 if not sent:
                     self._notified.discard(device_id)
-                    logger.warning("[izmir] notification for device %s not sent: %s", device_id[:8], problem)
+                    logger.warning("[sealish] notification for device %s not sent: %s", device_id[:8], problem)
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # never into the gateway
-            logger.warning("[izmir] notifications: %s: %s", type(exc).__name__, exc)
+            logger.warning("[sealish] notifications: %s: %s", type(exc).__name__, exc)
 
     # -- the API routes (the hub checked the signature) --------------------------------------
 
@@ -176,7 +176,7 @@ class Notifier:
 
     async def turn_on(self, device_id: str, client: Any, platform: Any) -> Optional[dict[str, str]]:
         """A phone turns its notifications on: it gets its topic (a new one the first time); None when the
-        deployment has them off. Only values of Izmir's fixed lists are kept from what the phone states."""
+        deployment has them off. Only values of Sealish's fixed lists are kept from what the phone states."""
         if not self.on:
             return None
         row = self.devices.notify_topic(device_id)

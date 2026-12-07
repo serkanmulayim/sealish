@@ -1,11 +1,11 @@
-"""Izmir platform adapter: serves Izmir-protocol client apps directly from the Hermes gateway, no backend.
+"""Sealish platform adapter: serves Sealish-protocol client apps directly from the Hermes gateway, no backend.
 
-Every profile that enables Izmir gets its own adapter; they share one listener (see server.Hub) whose address and
-port are set once per deployment (``hermes izmir setup``; plugin-data/izmir/config.json in the main home).
-Per profile .env: IZMIR_ENABLED (true enables the platform), IZMIR_NAME (profile name shown in the app),
-IZMIR_ALLOWED_USERS (``owner``: every paired device acts as the profile's owner), IZMIR_HOME_CHANNEL (the home
-chat's id: cron ``deliver: izmir`` and ``hermes send --to izmir`` go there), IZMIR_HOME_CHANNEL_NAME (its title),
-IZMIR_VOICE (``true``: apps may offer voice messages, when Hermes's speech-to-text is not turned off).
+Every profile that enables Sealish gets its own adapter; they share one listener (see server.Hub) whose address and
+port are set once per deployment (``hermes sealish setup``; plugin-data/sealish/config.json in the main home).
+Per profile .env: SEALISH_ENABLED (true enables the platform), SEALISH_NAME (profile name shown in the app),
+SEALISH_ALLOWED_USERS (``owner``: every paired device acts as the profile's owner), SEALISH_HOME_CHANNEL (the home
+chat's id: cron ``deliver: sealish`` and ``hermes send --to sealish`` go there), SEALISH_HOME_CHANNEL_NAME (its title),
+SEALISH_VOICE (``true``: apps may offer voice messages, when Hermes's speech-to-text is not turned off).
 Spec: docs/chapters/api.md and docs/chapters/encryption-and-pairing-protocol.md.
 """
 
@@ -47,7 +47,7 @@ MAX_MESSAGE_LENGTH = 1_000_000  # effectively unlimited: the app shows whole mes
 THUMB_PX = 32  # longest side of the blurred image preview
 STOP_FLUSH_S = 0.5  # on disconnect, how long ended long-polls get to answer before the listener stops
 SESSION_DELETE_RETRY_S = 60  # retry interval for Hermes session deletes refused while a turn ran
-_LIVE: dict[str, "IzmirAdapter"] = {}  # chat_id → adapter that owns it (routes metrics)
+_LIVE: dict[str, "SealishAdapter"] = {}  # chat_id → adapter that owns it (routes metrics)
 
 
 # Hermes's echo of a voice message's transcript (gateway.voice.transcript_echo_short: 🎙️ "…", in one language «…»).
@@ -95,7 +95,7 @@ def _command_list() -> list[dict[str, str]]:
         items = [{"name": c.name, "description": c.describe(), "args": c.args_hint}
                  for c in COMMAND_REGISTRY if not c.cli_only]
     except Exception:
-        logger.debug("izmir: core command list unavailable", exc_info=True)
+        logger.debug("sealish: core command list unavailable", exc_info=True)
         return []
     try:
         from hermes_cli.plugins import get_plugin_commands
@@ -103,12 +103,12 @@ def _command_list() -> list[dict[str, str]]:
                    "args": str(m.get("args_hint") or "")}
                   for n, m in (get_plugin_commands() or {}).items() if isinstance(m, dict)]
     except Exception:
-        logger.debug("izmir: plugin command list unavailable", exc_info=True)
+        logger.debug("sealish: plugin command list unavailable", exc_info=True)
     return sorted(items, key=lambda i: i["name"])
 
 
 def _delete_hermes_sessions(chat_id: str) -> bool:
-    """Delete this profile's Hermes sessions (transcripts) of one Izmir chat; False if one is busy or deleting failed.
+    """Delete this profile's Hermes sessions (transcripts) of one Sealish chat; False if one is busy or deleting failed.
 
     Sessions are found through the public storage interface. Deleting goes through ``hermes_state.SessionDB`` (deprecated
     but supported) because it also clears the session's media and files; the storage interface has no public
@@ -134,11 +134,11 @@ def _delete_hermes_sessions(chat_id: str) -> bool:
                 db.delete_session(session_id, include_compression_chain=True, exclude_active_write_guards=True)
             except Exception as exc:  # SessionWriteGuarded while a turn runs; anything else is logged and retried
                 if "Guarded" not in type(exc).__name__:
-                    logger.warning("izmir: deleting Hermes session %s failed: %s", session_id[:12], exc)
+                    logger.warning("sealish: deleting Hermes session %s failed: %s", session_id[:12], exc)
                 return False
     finally:
         db.close()
-    logger.info("izmir: deleted %d Hermes session(s) of chat %s", len(ids), chat_id[:8])
+    logger.info("sealish: deleted %d Hermes session(s) of chat %s", len(ids), chat_id[:8])
     return True
 
 
@@ -172,7 +172,7 @@ def file_body(store: Store, chat_id: str, path: str, caption: Optional[str], voi
 
 
 def voice_on() -> bool:
-    """Apps may offer voice messages: IZMIR_VOICE is on and Hermes's speech-to-text looks set up (stt_ready).
+    """Apps may offer voice messages: SEALISH_VOICE is on and Hermes's speech-to-text looks set up (stt_ready).
     The models themselves are set in Hermes (``stt.provider``, ``tts.provider``)."""
     if (get_scoped_secret(VOICE_ENV, "") or "").strip().lower() not in ("1", "true", "yes"):
         return False
@@ -197,8 +197,8 @@ def lifecycle_notice(text: str) -> Optional[str]:
 
 
 def server_name() -> str:
-    """Profile name shown in the app: IZMIR_NAME, else the profile id ("Hermes" for the main profile)."""
-    name = (get_scoped_secret("IZMIR_NAME", "") or "").strip()
+    """Profile name shown in the app: SEALISH_NAME, else the profile id ("Hermes" for the main profile)."""
+    name = (get_scoped_secret("SEALISH_NAME", "") or "").strip()
     if name:
         return name
     pid = profile_id()
@@ -215,18 +215,18 @@ def _hub_lock() -> asyncio.Lock:
     return holder.lock
 
 
-class IzmirAdapter(BasePlatformAdapter):
-    """One profile's Izmir adapter: its conversations, served through the gateway's shared listener."""
+class SealishAdapter(BasePlatformAdapter):
+    """One profile's Sealish adapter: its conversations, served through the gateway's shared listener."""
 
     MAX_MESSAGE_LENGTH = MAX_MESSAGE_LENGTH
 
     def __init__(self, config: PlatformConfig):
         super().__init__(config=config, platform=Platform(PLATFORM))
         extra = config.extra or {}
-        shared = load_shared_config() or {}  # the deployment's listener settings (`hermes izmir setup`)
+        shared = load_shared_config() or {}  # the deployment's listener settings (`hermes sealish setup`)
         self._host: str = extra.get("host") or shared.get("host") or DEFAULT_HOST  # listen address
         self._port: int = int(extra.get("port") or shared.get("port") or DEFAULT_PORT)  # listen port
-        self._data = data_dir()  # this profile's Izmir folder (bound now, while the profile scope is active)
+        self._data = data_dir()  # this profile's Sealish folder (bound now, while the profile scope is active)
         self._profile = profile_id()  # this profile's id in URLs
         self._name = server_name()  # shown in the app
         self._home = home_chat()  # (home chat id, title), read while the profile scope is active
@@ -262,7 +262,7 @@ class IzmirAdapter(BasePlatformAdapter):
         async with _hub_lock():
             hub = shared_hub()
             if hub is not None and getattr(hub, "version", None) != HUB_VERSION:
-                logger.error("[%s] another Izmir version already listens in this gateway; update all profiles",
+                logger.error("[%s] another Sealish version already listens in this gateway; update all profiles",
                              self.name)
                 return self._abort()
             if hub is None or not hub.running:
@@ -275,10 +275,10 @@ class IzmirAdapter(BasePlatformAdapter):
                     return self._abort()
                 set_shared_hub(hub)
             elif (hub.host, hub.requested_port) != (self._host, self._port):
-                logger.warning("[%s] Izmir already listens on %s:%s; this profile joins it (its own %s:%s is unused)",
+                logger.warning("[%s] Sealish already listens on %s:%s; this profile joins it (its own %s:%s is unused)",
                                self.name, hub.host, hub.requested_port, self._host, self._port)
             if self._profile in hub.profiles:
-                logger.error("[%s] profile %s is already served by Izmir", self.name, self._profile)
+                logger.error("[%s] profile %s is already served by Sealish", self.name, self._profile)
                 return self._abort()
             hub.add(self._server)
             self._hub = hub
@@ -345,7 +345,7 @@ class IzmirAdapter(BasePlatformAdapter):
             await asyncio.sleep(SESSION_DELETE_RETRY_S)
 
     async def _save_settings_in_scope(self, **values: str) -> None:
-        """Write values to this profile's .env (as `hermes izmir setup` does) inside this profile's scope."""
+        """Write values to this profile's .env (as `hermes sealish setup` does) inside this profile's scope."""
         def save() -> None:
             """Imported here so the published function is looked up at call time."""
             from hermes_cli.gateway_setup_wizard import save_env_values
@@ -355,7 +355,7 @@ class IzmirAdapter(BasePlatformAdapter):
 
     async def _rename_in_scope(self, name: str) -> None:
         """An app renamed this profile: keep the name for the next start (the API shows it at once)."""
-        await self._save_settings_in_scope(IZMIR_NAME=name)
+        await self._save_settings_in_scope(SEALISH_NAME=name)
         self._name = name
 
     async def _remove_in_scope(self) -> bool:
@@ -363,9 +363,9 @@ class IzmirAdapter(BasePlatformAdapter):
         async with _hub_lock():
             if self._hub is None or self._server is None or len(self._hub.profiles) < 2:
                 return False
-            await self._save_settings_in_scope(IZMIR_ENABLED="false")
+            await self._save_settings_in_scope(SEALISH_ENABLED="false")
             self._hub.remove(self._server)  # others remain, so the listener keeps running
-        logger.info("[%s] removed from the app by a paired device; serve it again with `hermes izmir setup`",
+        logger.info("[%s] removed from the app by a paired device; serve it again with `hermes sealish setup`",
                     self.name)
         return True
 
@@ -381,7 +381,7 @@ class IzmirAdapter(BasePlatformAdapter):
         chat_id, message_id = message["conversation_id"], message["id"]
         async with self._chat_locks.setdefault(chat_id, asyncio.Lock()):
             body = message["body"]
-            source = self.build_source(chat_id=chat_id, chat_name="Izmir", chat_type="dm",
+            source = self.build_source(chat_id=chat_id, chat_name="Sealish", chat_type="dm",
                                        user_id=OWNER, user_name=OWNER, message_id=message_id)
             common = {"source": source, "message_id": message_id, "raw_message": None,
                       "timestamp": datetime.now(tz=UTC)}
@@ -705,7 +705,7 @@ class IzmirAdapter(BasePlatformAdapter):
 
     async def get_chat_info(self, chat_id: str) -> dict[str, Any]:
         """Every conversation is a DM with the owner."""
-        return {"name": "Izmir", "type": "dm", "chat_id": chat_id}
+        return {"name": "Sealish", "type": "dm", "chat_id": chat_id}
 
     # -- metrics -----------------------------------------------------------------
 
@@ -731,10 +731,10 @@ def _route_metrics(chat_id: str, turn: TurnMetrics) -> None:
 
 def check_requirements() -> bool:
     """Enabled for this profile, and Hermes's messaging libraries (aiohttp) are installed."""
-    enabled = (get_scoped_secret("IZMIR_ENABLED", "") or "").strip().lower() in ("1", "true", "yes")
+    enabled = (get_scoped_secret("SEALISH_ENABLED", "") or "").strip().lower() in ("1", "true", "yes")
     if enabled and Hub is None:
         from .cli import MESSAGING_HINT
-        logger.error("izmir: %s", MESSAGING_HINT)
+        logger.error("sealish: %s", MESSAGING_HINT)
         return False
     return enabled
 
@@ -754,7 +754,7 @@ def _env_enablement() -> dict | None:
     """Seed ``extra`` from the profile's env so env-only setups appear in `gateway status`."""
     if not check_requirements():
         return None
-    return seed_extra_from_env((("IZMIR_ENABLED", "enabled", None),), home_env=HOME_ENV)  # home: cron, `hermes send`
+    return seed_extra_from_env((("SEALISH_ENABLED", "enabled", None),), home_env=HOME_ENV)  # home: cron, `hermes send`
 
 
 async def standalone_send(pconfig, chat_id: str, message: str, *, thread_id: Optional[str] = None,
@@ -789,7 +789,7 @@ async def standalone_send(pconfig, chat_id: str, message: str, *, thread_id: Opt
     try:
         ids = await asyncio.to_thread(write)
     except Exception as exc:  # reported to Hermes, which shows it to the caller
-        return {"error": f"izmir: {exc}"}
+        return {"error": f"sealish: {exc}"}
     if ids:  # no gateway here to see whether a phone is connected: every phone with notifications on is told at once
         keys = devices_store()
         try:
@@ -797,33 +797,33 @@ async def standalone_send(pconfig, chat_id: str, message: str, *, thread_id: Opt
         finally:
             keys.close()
         if posted < phones:
-            logger.warning("[izmir] %s of %s notifications not sent: %s", phones - posted, phones, problem)
+            logger.warning("[sealish] %s of %s notifications not sent: %s", phones - posted, phones, problem)
     return {"success": True, "message_id": ids[-1] if ids else uuid.uuid4().hex}
 
 
 def register(ctx) -> None:
-    """Plugin entry point: the platform, the metrics hooks and the `hermes izmir` CLI."""
+    """Plugin entry point: the platform, the metrics hooks and the `hermes sealish` CLI."""
     from .cli import handle as cli_handle, setup as cli_setup
     from .wizard import interactive_setup
     ctx.register_platform(
-        name=PLATFORM, label="Izmir", adapter_factory=lambda cfg: IzmirAdapter(cfg),
+        name=PLATFORM, label="Sealish", adapter_factory=lambda cfg: SealishAdapter(cfg),
         check_fn=check_requirements, validate_config=validate_config, is_connected=is_connected,
-        required_env=["IZMIR_ENABLED"],
+        required_env=["SEALISH_ENABLED"],
         cron_deliver_env_var=HOME_ENV, standalone_sender_fn=standalone_send,
-        install_hint="Run `hermes izmir setup <profile>` for each profile, then `hermes izmir pair`.",
+        install_hint="Run `hermes sealish setup <profile>` for each profile, then `hermes sealish pair`.",
         setup_fn=interactive_setup,
         env_enablement_fn=_env_enablement,
-        allowed_users_env="IZMIR_ALLOWED_USERS", allow_all_env="IZMIR_ALLOW_ALL_USERS",
+        allowed_users_env="SEALISH_ALLOWED_USERS", allow_all_env="SEALISH_ALLOW_ALL_USERS",
         max_message_length=MAX_MESSAGE_LENGTH, emoji="💜",
-        dashboard_description="Chat with Hermes from Izmir client apps, served directly by this gateway.",
+        dashboard_description="Chat with Hermes from Sealish client apps, served directly by this gateway.",
         platform_hint=(
-            "You are talking to the user through an Izmir chat app. It renders full "
+            "You are talking to the user through a Sealish chat app. It renders full "
             "CommonMark (headings, tables, code blocks with syntax highlighting) and shows whole "
             "messages with no length limit."
         ),
     )
     ctx.register_hook("post_api_request", collector.on_api_request)
     ctx.register_hook("post_llm_call", collector.on_llm_call)
-    ctx.register_cli_command("izmir", help="Izmir app protocol: set up, pair devices, list or revoke them",
+    ctx.register_cli_command("sealish", help="Sealish app protocol: set up, pair devices, list or revoke them",
                              setup_fn=cli_setup, handler_fn=cli_handle,
-                             description="Serve Izmir client apps from this Hermes profile.")
+                             description="Serve Sealish client apps from this Hermes profile.")

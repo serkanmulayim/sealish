@@ -16,22 +16,22 @@ tests/run.sh
 
 Expected: a summary line with `0 failed`. The same command runs on GitHub for every push (the badge in the README).
 A second GitHub check runs it against the newest hermes-agent (`HERMES_AGENT_REF=main tests/run.sh`), weekly
-and on every push, to show early when a Hermes change affects Izmir.
+and on every push, to show early when a Hermes change affects Sealish.
 
 ## 2. What the command does
 
-The tests load Izmir through Hermes's real plugin loader and play an app against Izmir's own server. No running
+The tests load Sealish through Hermes's real plugin loader and play an app against Sealish's own server. No running
 Hermes, profile or model is needed.
 
 1. Finds hermes-agent: `$HERMES_AGENT_DIR`, else `../hermes-agent`, else downloads it into `.hermes-agent/`
    (git-ignored) at the commit in `tests/hermes-agent.pin`, the version the tests are known to pass with.
 2. Prepares Hermes's isolated test environment (`setup-hermes.sh --runtime-only --test-environment`). The first run
    downloads Hermes's pinned Python and libraries; later runs are quick.
-3. Runs `tests/test_izmir.py` and `tests/notifications/` with Hermes's test runner (`scripts/run_tests.sh`).
+3. Runs `tests/test_sealish.py` and `tests/notifications/` with Hermes's test runner (`scripts/run_tests.sh`).
 
 `tests/notifications/` holds the tests of the [notifications through ntfy](notifications.md). Most of them start the
 real ntfy program (never a stand-in for the server) and are skipped when this machine has none with a server in it.
-Put one on `PATH`, or name it: `IZMIR_TEST_NTFY=/path/to/ntfy tests/run.sh`. On macOS, where the usual builds have no
+Put one on `PATH`, or name it: `SEALISH_TEST_NTFY=/path/to/ntfy tests/run.sh`. On macOS, where the usual builds have no
 server, build one from ntfy's source (`go build -tags sqlite_omit_load_extension,osusergo` after
 `make cli-deps-static-sites`). No test sends anything to `ntfy.sh`.
 

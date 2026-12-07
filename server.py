@@ -1,6 +1,6 @@
-"""Izmir's HTTP API for apps (message bodies, titles and files encrypted between the app and Izmir).
+"""Sealish's HTTP API for apps (message bodies, titles and files encrypted between the app and Sealish).
 
-One listener per Hermes gateway (the ``Hub``), shared by every profile that enables Izmir: the first profile's
+One listener per Hermes gateway (the ``Hub``), shared by every profile that enables Sealish: the first profile's
 adapter opens the port, the others join it. Devices pair once per deployment; each profile keeps its own
 conversations in its own Hermes home and is reached under ``/v1/p/<profile>/``. Only chat functions exist.
 Serves HTTPS only, with its own certificate that apps pin through the pairing QR. Binds to 127.0.0.1 by
@@ -30,23 +30,23 @@ from .store import Store, clean_name, ecc_only_allowed, load_passphrase
 
 logger = logging.getLogger(__name__)
 
-PROTOCOL_VERSION = 1  # newest protocol this Izmir speaks; bumped on incompatible wire changes
+PROTOCOL_VERSION = 1  # newest protocol this Sealish speaks; bumped on incompatible wire changes
 PROTOCOL_MIN = 1  # oldest protocol an app may still use
 PROTOCOL_DEPRECATED: tuple[int, ...] = ()  # still served, but apps should update (they show a notice)
-PROTOCOL_HEADER = "X-Izmir-Protocol"  # the protocol an app speaks, sent on every call
-DEVICE_HEADER = "X-Izmir-Device"  # signed calls: the device id from pairing
-TIME_HEADER = "X-Izmir-Time"  # signed calls: Unix time in seconds when the app sent it
-NONCE_HEADER = "X-Izmir-Nonce"  # signed calls: a random value used once
-SIGNATURE_HEADER = "X-Izmir-Signature"  # ECDSA signature of a request (by the app) or of an answer (by Izmir)
-PQ_SIGNATURE_HEADER = "X-Izmir-Signature-PQ"  # post-quantum devices: the ML-DSA-87 signature next to the ECDSA one
-TOKEN_HEADER = "X-Izmir-Token"  # unsigned calls, when Izmir has a passphrase: the token derived from it
+PROTOCOL_HEADER = "X-SSMP-Protocol"  # the protocol an app speaks, sent on every call
+DEVICE_HEADER = "X-SSMP-Device"  # signed calls: the device id from pairing
+TIME_HEADER = "X-SSMP-Time"  # signed calls: Unix time in seconds when the app sent it
+NONCE_HEADER = "X-SSMP-Nonce"  # signed calls: a random value used once
+SIGNATURE_HEADER = "X-SSMP-Signature"  # ECDSA signature of a request (by the app) or of an answer (by Sealish)
+PQ_SIGNATURE_HEADER = "X-SSMP-Signature-PQ"  # post-quantum devices: the ML-DSA-87 signature next to the ECDSA one
+TOKEN_HEADER = "X-SSMP-Token"  # unsigned calls, when Sealish has a passphrase: the token derived from it
 UNSIGNED_PATHS = tuple(r.path for r in ROUTES if not r.signed)  # the only requests without signing
 HUB_VERSION = 2  # interface between the shared hub and each profile's plugin copy
 # Answer to a P-256-only pairing request when the setup setting refuses such phones (error code pq_required).
 PQ_REQUIRED = ("This Hermes accepts only phones with post-quantum cryptography (PQC). This phone or app version does "
                "not support it: PQC needs Android 17 or newer, or iOS 26 or newer, and the newest app.")
 SYNC_RECHECK_S = 2.0  # a waiting sync re-reads the store this often: picks up messages written by `hermes send`
-HUB_MODULE = "_izmir_hub"  # sys.modules key: each profile has its own copy of this plugin, the hub is shared
+HUB_MODULE = "_sealish_hub"  # sys.modules key: each profile has its own copy of this plugin, the hub is shared
 MAX_BODY_BYTES = 256 * 1024  # request body limit for JSON calls
 MAX_FILE_BYTES = 25 * 1024 * 1024  # largest file an app may upload (plain size)
 # Largest encrypted upload: the plain limit plus IV and tag of every 64 KB chunk.
@@ -74,7 +74,7 @@ ID_RE = re.compile(r"[A-Za-z0-9_-]{8,64}")
 NONCE_RE = re.compile(r"[A-Za-z0-9_-]{16,64}")
 
 def _plugin_version() -> str:
-    """Izmir's version from plugin.yaml (shown to apps in /v1/health)."""
+    """Sealish's version from plugin.yaml (shown to apps in /v1/health)."""
     try:
         text = (Path(__file__).resolve().parent / "plugin.yaml").read_text()
         return next(line.split(":", 1)[1].strip() for line in text.splitlines() if line.startswith("version:"))
@@ -82,13 +82,13 @@ def _plugin_version() -> str:
         return ""
 
 
-IZMIR_VERSION = _plugin_version()  # e.g. "0.1.0"
+SEALISH_VERSION = _plugin_version()  # e.g. "0.1.0"
 
 # Request key for the authenticated device. A plain string on purpose: every profile loads its own copy of this
 # module, and the hub (from one copy) hands requests to profile APIs from other copies; an AppKey object would
 # differ per copy.
-DEVICE_KEY = "izmir.device"
-BODY_KEY = "izmir.body"  # request key: the body bytes the signature check read (handlers use these)
+DEVICE_KEY = "sealish.device"
+BODY_KEY = "sealish.body"  # request key: the body bytes the signature check read (handlers use these)
 
 
 class ProfileApi:
@@ -103,7 +103,7 @@ class ProfileApi:
         self.profile = profile  # profile id used in URLs ("default" for the main profile)
         self.store = store  # this profile's database
         self.name = name  # shown in the app
-        self.voice = voice  # the app may offer voice messages (IZMIR_VOICE on, Hermes's speech-to-text not off)
+        self.voice = voice  # the app may offer voice messages (SEALISH_VOICE on, Hermes's speech-to-text not off)
         self._on_message = on_message  # hands a new user message to the adapter (runs in the profile's scope)
         self._commands = commands  # slash commands for the app's autocomplete
         self._on_card = on_card  # answers a card: (message id, value) → (HTTP status, error text or "")
@@ -178,7 +178,7 @@ class ProfileApi:
 
     async def rename_profile(self, request: web.Request) -> web.Response:
         """Rename this profile for every device: {name} (1-40 characters after trimming, none of
-        ``PROFILE_NAME_REFUSED``). Saved as IZMIR_NAME."""
+        ``PROFILE_NAME_REFUSED``). Saved as SEALISH_NAME."""
         name = (await _json(request)).get("name")
         name = name.strip() if isinstance(name, str) else ""
         if (not 1 <= len(name) <= PROFILE_NAME_MAX or not name.isprintable()
@@ -197,7 +197,7 @@ class ProfileApi:
             return _error(404, "not_found", "This profile cannot be removed here.")
         if not await self._on_remove():
             return _error(409, "last_profile", "This is the only profile served; apps need at least one. To stop "
-                                               "Izmir, run `hermes izmir disable` on the Hermes machine.")
+                                               "Sealish, run `hermes sealish disable` on the Hermes machine.")
         return web.json_response({"removed": self.profile})
 
     async def rename_conversation(self, request: web.Request) -> web.Response:
@@ -219,20 +219,20 @@ class ProfileApi:
         return web.json_response({"conversation": row})
 
     async def delete_conversation(self, request: web.Request) -> web.Response:
-        """Delete a conversation and everything Izmir keeps for it."""
+        """Delete a conversation and everything Sealish keeps for it."""
         conversation_id = request.match_info["item_id"]
         if not ID_RE.fullmatch(conversation_id) or not self.store.delete_conversation(conversation_id):
             return _error(404, "not_found", "No such conversation.")
         self.stop_typing(conversation_id)
         self.notify()
         hermes_done = await self._on_deleted(conversation_id)
-        return web.json_response({"hermes_session": "deleted" if hermes_done else "pending"})
+        return web.json_response({"agent_session": "deleted" if hermes_done else "pending"})
 
     async def upload(self, request: web.Request) -> web.Response:
         """Store an encrypted file from the app (raw body; ids in the query); returns {file: {id, size}}.
 
         The file becomes part of a message only when a following POST …/messages names it in its encrypted body
-        (with the file key). Izmir cannot read it before that.
+        (with the file key). Sealish cannot read it before that.
         """
         conversation_id, file_id = request.query.get("conversation_id", ""), request.query.get("id", "")
         if not ID_RE.fullmatch(conversation_id) or not ID_RE.fullmatch(file_id):
@@ -360,7 +360,7 @@ class Hub:
         self._runner: Optional[web.AppRunner] = None  # running server
         self.host, self.requested_port = "", 0  # where it listens
         self.tls_problem: Optional[str] = None  # last HTTPS self-check: None = passed (or not run yet)
-        self.boot = secrets.token_hex(6)  # new each time Izmir starts: apps see a restart in every sync answer
+        self.boot = secrets.token_hex(6)  # new each time Sealish starts: apps see a restart in every sync answer
         self.notifier = Notifier(devices)  # notifications through ntfy (experimental): the ntfy server and who is told
 
     # -- lifecycle ---------------------------------------------------------------------
@@ -380,36 +380,37 @@ class Hub:
         self.host, self.requested_port = host, port
         self._runner = web.AppRunner(self.app(), access_log=None)
         await self._runner.setup()
-        # HTTPS only, with Izmir's own certificate; apps trust exactly that certificate (pinned via the QR).
+        # HTTPS only, with Sealish's own certificate; apps trust exactly that certificate (pinned via the QR).
         await web.TCPSite(self._runner, host, port, ssl_context=self.devices.keyring.tls_context()).start()
         try:
             self.notifier.start()  # in the background: the gateway does not wait for the ntfy server
-        except Exception as exc:  # notifications never stop Izmir
-            logger.error("[Izmir] notifications could not be started: %s", exc)
+        except Exception as exc:  # notifications never stop Sealish
+            logger.error("[Sealish] notifications could not be started: %s", exc)
         # One real HTTPS request to ourselves: catches anything that breaks TLS here (e.g. a library that replaced
-        # Python's ssl for the whole process). Izmir keeps running; the error says what to do.
+        # Python's ssl for the whole process). Sealish keeps running; the error says what to do.
         passphrase = load_passphrase()
         self.tls_problem = await crypto.https_self_check(host, self.port, self.devices.keyring.tls_path,
                                                          token=crypto.api_token(passphrase[1]) if passphrase else "")
         if self.tls_problem:
-            logger.error("[Izmir] HTTPS self-check failed: %s. Apps cannot connect. Run `hermes izmir status` to "
+            logger.error("[Sealish] HTTPS self-check failed: %s. Apps cannot connect. Run `hermes sealish status` to "
                          "check again after a fix.", self.tls_problem)
         else:
-            logger.info("[Izmir] HTTPS self-check passed on port %s", self.port)
+            logger.info("[Sealish] HTTPS self-check passed on port %s", self.port)
         if crypto.pq_available():
-            logger.info("[Izmir] Post-quantum pairing is on for phones that support it")
+            logger.info("[Sealish] Post-quantum pairing is on for phones that support it")
             if not ecc_only_allowed():
-                logger.info("[Izmir] Phones that support only elliptic-curve cryptography are refused (setup setting)")
+                logger.info("[Sealish] Phones that support only elliptic-curve cryptography are refused "
+                            "(setup setting)")
             else:
-                logger.warning("[Izmir] Phones that support only elliptic-curve cryptography may pair (setup "
+                logger.warning("[Sealish] Phones that support only elliptic-curve cryptography may pair (setup "
                                "setting): they pair with P-256 only, without post-quantum protection")
         else:
-            logger.warning("[Izmir] Post-quantum pairing is not available: this Hermes's Python cannot do ML-KEM "
+            logger.warning("[Sealish] Post-quantum pairing is not available: this Hermes's Python cannot do ML-KEM "
                            "and ML-DSA (its `cryptography` needs OpenSSL 3.5 or newer). A phone can pair only with "
                            "P-256, without post-quantum protection, and only when the setup setting allows it")
             if not ecc_only_allowed():
-                logger.error("[Izmir] No phone can pair: the setup setting refuses phones with elliptic-curve "
-                             "cryptography only, and post-quantum pairing is not available. Run `hermes izmir "
+                logger.error("[Sealish] No phone can pair: the setup setting refuses phones with elliptic-curve "
+                             "cryptography only, and post-quantum pairing is not available. Run `hermes sealish "
                              "setup --ecc-only-phones`, or update Hermes.")
 
     @property
@@ -463,7 +464,7 @@ class Hub:
                 # Before any pairing attempt is counted: a caller without the token cannot use those up.
                 if token and self._too_many_wrong_tokens():
                     return _headers(_error(429, "rate_limited", "Too many wrong passphrases; wait a minute."))
-                return _headers(_error(403, "passphrase_required", "This Izmir asks for its pairing passphrase."))
+                return _headers(_error(403, "passphrase_required", "This Sealish asks for its pairing passphrase."))
             return _headers(await _run(handler, request))
         nonce = request.headers.get(NONCE_HEADER, "")
         device, refusal, proven = await self._check(request, nonce, problem)
@@ -475,8 +476,8 @@ class Hub:
             # Not signed: the caller did not show a paired device's key. A signature here would let anyone get
             # "refused" signed for a nonce of their choice and hand it to a phone as the answer to its request.
             return _headers(response)
-        # Signed with Izmir's pairing key (its public half is in the QR); a post-quantum device gets both
-        # signatures over the izmir/v2 string.
+        # Signed with Sealish's pairing key (its public half is in the QR); a post-quantum device gets both
+        # signatures over the ssmp/v2 string.
         body = response.body if isinstance(response.body, bytes) else b""
         keyring = self.devices.keyring
         if device["pq"]:
@@ -527,7 +528,7 @@ class Hub:
             chunks.append(chunk)
         body = request[BODY_KEY] = b"".join(chunks)
         if device["pq"]:
-            # No downgrade: a post-quantum device is accepted only with both signatures over the izmir/v2 string.
+            # No downgrade: a post-quantum device is accepted only with both signatures over the ssmp/v2 string.
             text = crypto.pq_request_string(request.method, request.raw_path, timestamp, nonce, body)
             pq_signature = h.get(PQ_SIGNATURE_HEADER, "")
             if not pq_signature:
@@ -547,7 +548,7 @@ class Hub:
         now = time.time()
         if abs(now - int(timestamp)) > crypto.REQUEST_WINDOW_S:
             return device, web.json_response({"error": {"code": "bad_time", "message": "The phone's clock differs "
-                                              "from this Izmir's by more than 5 minutes."}, "server_time": int(now)},
+                                              "from this Sealish's by more than 5 minutes."}, "server_time": int(now)},
                                              status=401), True
         if not self.devices.use_nonce(device["id"], nonce):
             return device, _error(401, "replayed", "This request was already received."), True
@@ -558,25 +559,25 @@ class Hub:
         async def handle(request: web.Request) -> web.StreamResponse:
             api = self.profiles.get(request.match_info["profile"])
             if api is None:
-                return _error(404, "unknown_profile", "No such profile here, or it is not running Izmir.")
+                return _error(404, "unknown_profile", "No such profile here, or it is not running Sealish.")
             if not hasattr(api, method):  # that profile runs an older copy of the plugin
-                return _error(404, "not_found", "This profile's Izmir is older and cannot do this; update it.")
+                return _error(404, "not_found", "This profile's Sealish is older and cannot do this; update it.")
             return await getattr(api, method)(request)
         return handle
 
     # -- handlers ----------------------------------------------------------------------------
 
     async def health(self, request: web.Request) -> web.Response:
-        """Liveness, Izmir's version and the protocols it serves (no auth, reveals nothing private)."""
-        return web.json_response({"server": "izmir", "version": IZMIR_VERSION, "protocol": {
+        """Liveness, Sealish's version and the protocols it serves (no auth, reveals nothing private)."""
+        return web.json_response({"server": "ssmp", "version": SEALISH_VERSION, "protocol": {
             "min": PROTOCOL_MIN, "max": PROTOCOL_VERSION, "deprecated": list(PROTOCOL_DEPRECATED)},
             "post_quantum": crypto.pq_available()})
 
     async def pq_keys(self, request: web.Request) -> web.Response:
-        """Izmir's two post-quantum public keys. Unsigned on purpose: the app hashes them and compares with the
+        """Sealish's two post-quantum public keys. Unsigned on purpose: the app hashes them and compares with the
         fingerprint from the QR before it uses them, so a replaced key is refused by the app."""
         if not crypto.pq_available():
-            return _error(404, "pq_unavailable", "This Izmir cannot use post-quantum algorithms.")
+            return _error(404, "pq_unavailable", "This Sealish cannot use post-quantum algorithms.")
         kem, dsa = self.devices.keyring.pq_public
         return web.json_response({"kem": crypto.b64e(kem), "dsa": crypto.b64e(dsa)})
 
@@ -588,11 +589,11 @@ class Hub:
         wrapped to the device's key-agreement key) is sealed with both ECDH secrets. With a pairing passphrase, its
         key is mixed into both box keys, so a request made without it cannot be read.
 
-        Post-quantum mode (the request has ``pq``): the app also seals a secret to Izmir's ML-KEM key and sends a
-        one-time ML-KEM key, Izmir seals a secret to that, and all four secrets go into the keys; the box also
+        Post-quantum mode (the request has ``pq``): the app also seals a secret to Sealish's ML-KEM key and sends a
+        one-time ML-KEM key, Sealish seals a secret to that, and all four secrets go into the keys; the box also
         carries the device's ML-KEM and ML-DSA public keys and its capability list (``caps``), which is bound into
         the answer. A request without ``pq`` pairs with P-256, unless its box lists the post-quantum capabilities
-        while this Izmir has them: such a phone was pushed down, and is refused.
+        while this Sealish has them: such a phone was pushed down, and is refused.
         """
         now = time.monotonic()
         while self._pair_attempts and now - self._pair_attempts[0] > PAIR_LIMIT[1]:
@@ -608,10 +609,10 @@ class Hub:
         available = crypto.pq_available()
         pq = body.get("pq") if isinstance(body.get("pq"), dict) else None  # present = a post-quantum request
         if pq is not None and not available:
-            return _error(403, "pq_unavailable", "This Izmir cannot use post-quantum algorithms. Run `hermes izmir "
+            return _error(403, "pq_unavailable", "This Sealish cannot use post-quantum algorithms. Run `hermes sealish "
                                                  "pair` and scan the new code.")
         kem_ct, kem_epk = (str(pq.get("ct") or ""), str(pq.get("epk") or "")) if pq else ("", "")
-        ps = b""  # post-quantum mode: the secret the app sealed to Izmir's ML-KEM key
+        ps = b""  # post-quantum mode: the secret the app sealed to Sealish's ML-KEM key
         kem_public = dsa_public = None  # post-quantum mode: the device's ML-KEM-1024 and ML-DSA-87 public keys
         try:
             app_public = crypto.load_public(crypto.b64d(app_epk))
@@ -640,14 +641,14 @@ class Hub:
             if passphrase:  # most likely a wrong passphrase: counted like a wrong code
                 self.devices.count_failed_guess()
                 return _error(403, "bad_passphrase", "Wrong passphrase, or an old code. Check the passphrase, or run "
-                                                     "`hermes izmir pair` for a new code.")
-            return _error(400, "bad_pairing", "Could not read the pairing request. Run `hermes izmir pair` and "
+                                                     "`hermes sealish pair` for a new code.")
+            return _error(400, "bad_pairing", "Could not read the pairing request. Run `hermes sealish pair` and "
                                               "scan the new code.")
         if available and not pq and capable:
             # No downgrade: a phone that lists the post-quantum capabilities pairs in post-quantum mode here. A
             # P-256 request from it means its code lost the key fingerprint on the way. The code is not used up.
             return _error(403, "pq_expected", "This phone supports post-quantum pairing, but the pairing code it "
-                                              "used had no post-quantum part. Run `hermes izmir pair` and scan "
+                                              "used had no post-quantum part. Run `hermes sealish pair` and scan "
                                               "the new code.")
         if not pq and not ecc_only_allowed():
             # The setup setting: phones with P-256 only are refused. The code is not used up.
@@ -655,7 +656,7 @@ class Hub:
         device_id = self.devices.redeem_pair_code(code, device_name)
         if device_id is None:
             self.devices.count_failed_guess()
-            return _error(403, "bad_code", "Unknown or expired code. Run `hermes izmir pair` for a new one.")
+            return _error(403, "bad_code", "Unknown or expired code. Run `hermes sealish pair` for a new one.")
         self.devices.set_device_keys(device_id, agree_public, sign_public, kem_public, dsa_public, ",".join(caps))
         server_eph = ec.generate_private_key(ec.SECP256R1())
         server_epk = crypto.b64e(crypto.public_bytes(server_eph))
@@ -669,7 +670,7 @@ class Hub:
             resp_key, resp_aad = crypto.pair_resp_key(es, ee, psk), crypto.pair_resp_aad(app_epk, server_epk)
         payload = {"device_id": device_id, **self._wrapped_keys(device_id, agree_public, kem_public)}
         answer["box"] = crypto.b64e(crypto.seal(resp_key, json.dumps(payload).encode(), resp_aad))
-        logger.info("izmir: paired device %s (%s, %s)", device_id[:8], clean_name(device_name, 40),
+        logger.info("sealish: paired device %s (%s, %s)", device_id[:8], clean_name(device_name, 40),
                     "post-quantum" if pq else "P-256")
         return web.json_response(answer)
 
@@ -690,14 +691,14 @@ class Hub:
     async def revoke_self(self, request: web.Request) -> web.Response:
         """This device revokes its own entry (its app paired again, or forgot this Hermes): the entry stops
         working at once. Nothing else changes: no new KEK and no stored item is touched (a revoke never changes a
-        key; `hermes izmir rotate-keys` on the Hermes machine does). A device can name no other device here."""
+        key; `hermes sealish rotate-keys` on the Hermes machine does). A device can name no other device here."""
         device_id = request[DEVICE_KEY]["id"]
         await self.notifier.turn_off(device_id)
         self.devices.revoke_devices([device_id])
         return web.json_response({"revoked": True})
 
     async def list_profiles(self, request: web.Request) -> web.Response:
-        """Profiles currently served (Izmir enabled and the gateway running them)."""
+        """Profiles currently served (Sealish enabled and the gateway running them)."""
         return web.json_response({"profiles": [a.summary() for a in self._sorted()],
                                   "notifications": self.notifier.on})
 
@@ -707,7 +708,7 @@ class Hub:
         details = await self.notifier.turn_on(request[DEVICE_KEY]["id"], body.get("client"), body.get("platform"))
         if details is None:
             return _error(409, "notifications_off", "This Hermes has no notifications through ntfy (on the Hermes "
-                                                    "machine: hermes izmir ntfy on).")
+                                                    "machine: hermes sealish ntfy on).")
         return web.json_response({"ntfy": details})
 
     async def notifications_off(self, request: web.Request) -> web.Response:
@@ -740,7 +741,7 @@ def set_shared_hub(hub: Optional[Hub]) -> None:
 
 
 def _token_ok(token: str) -> bool:
-    """True when Izmir has no passphrase, or ``token`` is the one derived from it."""
+    """True when Sealish has no passphrase, or ``token`` is the one derived from it."""
     passphrase = load_passphrase()
     return passphrase is None or hmac.compare_digest(token.encode(), crypto.api_token(passphrase[1]).encode())
 
@@ -752,10 +753,10 @@ def _protocol_problem(header: str) -> Optional[tuple[str, str]]:
     except ValueError:
         return "bad_protocol", f"Send the {PROTOCOL_HEADER} header with the protocol the app speaks."
     if version < PROTOCOL_MIN:
-        return "app_outdated", "This app is too old for this Izmir. Update the app."
+        return "app_outdated", "This app is too old for this Sealish. Update the app."
     if version > PROTOCOL_VERSION:
-        return "server_outdated", ("This Izmir is too old for this app. Update Izmir on the Hermes machine: "
-                                   "hermes plugins update izmir, then hermes gateway restart.")
+        return "server_outdated", ("This Sealish is too old for this app. Update Sealish on the Hermes machine: "
+                                   "hermes plugins update sealish, then hermes gateway restart.")
     return None
 
 

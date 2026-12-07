@@ -1,30 +1,30 @@
-# Izmir
+# Sealish
 
-[![Tests](https://github.com/serkanmulayim/izmir/actions/workflows/tests.yml/badge.svg)](https://github.com/serkanmulayim/izmir/actions/workflows/tests.yml)
+[![Tests](https://github.com/serkanmulayim/sealish/actions/workflows/tests.yml/badge.svg)](https://github.com/serkanmulayim/sealish/actions/workflows/tests.yml)
 
 A [Hermes Agent](https://github.com/NousResearch/hermes-agent) platform plugin that serves chat apps directly from
-the Hermes gateway, with no backend in between. Any app that speaks the protocol can use it;
-[Purpie](https://github.com/serkanmulayim/purpie) (Android and iOS) is the first.
+the Hermes gateway, with no backend in between. Any app that speaks SSMP (the Sealwing secure messaging
+protocol) can use it; [Purpie](https://github.com/serkanmulayim/purpie) (Android and iOS) is the first.
 
 ```mermaid
 flowchart LR
-    App["App"] -- "HTTPS (pinned)<br/>+ a second encryption layer" --> Izmir["Izmir<br/>(in the Hermes gateway)"]
-    Izmir --> P1["Profile A"]
-    Izmir --> P2["Profile B"]
+    App["App"] -- "HTTPS (pinned)<br/>+ a second encryption layer" --> Sealish["Sealish<br/>(in the Hermes gateway)"]
+    Sealish --> P1["Profile A"]
+    Sealish --> P2["Profile B"]
 ```
 
-- Messages, chat names and files are encrypted between the app and Izmir (AES-256-GCM), in addition to pinned
-  HTTPS or an HTTPS proxy such as Cloudflare Tunnel. Izmir decrypts them and passes them to Hermes and to the
+- Messages, chat names and files are encrypted between the app and Sealish (AES-256-GCM), in addition to pinned
+  HTTPS or an HTTPS proxy such as Cloudflare Tunnel. Sealish decrypts them and passes them to Hermes and to the
   model provider.
 - QR pairing, with an optional passphrase; every call signed by a key held in the phone's hardware, every answer
-  signed by Izmir; revoke any device at once.
+  signed by Sealish; revoke any device at once.
 - Post-quantum cryptography (PQC) for every phone that supports it (Android 17+, iOS 26+): ML-KEM-1024 and
   ML-DSA-87 next to P-256 for pairing, key delivery and signatures. Other phones are refused; a setup setting
   lets them pair with elliptic-curve cryptography alone (ECC, P-256) from the same QR
   ([the two modes](docs/chapters/encryption-and-pairing-protocol.md#the-two-modes)).
 - One listener per Hermes, shared by every served profile; each profile keeps its own chats.
 - Sync with no loss while offline, delivery status, typing, approval and question cards, files both ways.
-- A home chat for cron results (`deliver: izmir`) and `hermes send --to izmir`.
+- A home chat for cron results (`deliver: sealish`) and `hermes send --to sealish`.
 - Optional [notifications through your own ntfy server](docs/chapters/notifications.md): one fixed text, nothing
   from a chat.
 - Voice messages, transcribed by Hermes's own speech-to-text; slash-command pickers (`/model`, `/reasoning`) as cards.
@@ -36,10 +36,10 @@ flowchart LR
 On the Hermes machine:
 
 ```
-hermes plugins install serkanmulayim/izmir     # answer y to enable it
-hermes izmir setup                             # the phone's address and which profiles to serve
+hermes plugins install serkanmulayim/sealish     # answer y to enable it
+hermes sealish setup                             # the phone's address and which profiles to serve
 hermes gateway restart
-hermes izmir pair                              # QR for your app (one use, 5 minutes)
+hermes sealish pair                              # QR for your app (one use, 5 minutes)
 ```
 
 Docs: [setup](docs/chapters/setup.md), [encryption and pairing protocol](docs/chapters/encryption-and-pairing-protocol.md),

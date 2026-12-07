@@ -1,8 +1,8 @@
 """A small QR code encoder for the pairing QR (byte mode, error correction level L), with no dependencies.
 
-Why it is written here instead of using a library: Izmir adds no dependencies of its own; it uses only libraries
+Why it is written here instead of using a library: Sealish adds no dependencies of its own; it uses only libraries
 that Hermes installs. The ``qrcode`` library comes with an optional Hermes extra that is often not installed (for
-example, a Hermes set up only for Telegram), and installing it from Izmir could clash with the version that extra
+example, a Hermes set up only for Telegram), and installing it from Sealish could clash with the version that extra
 pins. The pairing QR is small and needs one fixed mode, so about 250 lines are enough.
 
 Follows ISO/IEC 18004; the structure follows Project Nayuki's QR Code generator (MIT). Output is checked against

@@ -1,15 +1,15 @@
-"""`hermes izmir purge`: delete Izmir's data (paired devices, keys, chats) for every profile of this Hermes.
+"""`hermes sealish purge`: delete Sealish's data (paired devices, keys, chats) for every profile of this Hermes.
 
 Deliberately careful, because nothing is kept:
-- only folders named ``izmir`` directly inside a ``plugin-data`` folder of this Hermes's homes, never through a link;
-- refused while any profile still serves Izmir or Izmir still answers on its port;
+- only folders named ``sealish`` directly inside a ``plugin-data`` folder of this Hermes's homes, never through a link;
+- refused while any profile still serves Sealish or Sealish still answers on its port;
 - shows exactly what will go, then asks twice, each time for a typed phrase; terminal only, no flag skips it.
-Hermes's own data (sessions, logs, .env) and Izmir's code are never touched.
+Hermes's own data (sessions, logs, .env) and Sealish's code are never touched.
 
-It also takes away what was running for Izmir outside these folders, after the same two confirmations:
-- an ntfy server that Izmir started and that still runs (found through its pid file, and stopped only when that
-  process really is ntfy with the configuration in Izmir's folder);
-- the `tailscale serve` entries that lead to Izmir's port and to Izmir's ntfy port on this machine, and no other
+It also takes away what was running for Sealish outside these folders, after the same two confirmations:
+- an ntfy server that Sealish started and that still runs (found through its pid file, and stopped only when that
+  process really is ntfy with the configuration in Sealish's folder);
+- the `tailscale serve` entries that lead to Sealish's port and to Sealish's ntfy port on this machine, and no other
   entry. Tailscale may allow that only to an administrator: then the lines to run are printed instead.
 """
 
@@ -25,13 +25,13 @@ import time
 from pathlib import Path
 from typing import Callable, Optional
 
-FIRST_PHRASE = "purge izmir"  # typed answer to the first question
+FIRST_PHRASE = "purge sealish"  # typed answer to the first question
 PROFILE_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")  # Hermes's rule for profile names (skips e.g. .deleted)
 HOME_MARKERS = ("config.yaml", ".env", "state.db")  # files that show a folder is a Hermes home
-NTFY_FOLDER = "ntfy"  # Izmir's ntfy folder inside the main home's data folder (as notifications/settings.py)
-NTFY_PID_FILE = "ntfy.pid"  # the process id of the ntfy server Izmir started
-NTFY_CONFIG_FILE = "server.yml"  # its configuration: a process is Izmir's ntfy only when it runs with this file
-NTFY_SETTINGS_FILE = "settings.json"  # Izmir's notification settings: ntfy's port and the phones' address
+NTFY_FOLDER = "ntfy"  # Sealish's ntfy folder inside the main home's data folder (as notifications/settings.py)
+NTFY_PID_FILE = "ntfy.pid"  # the process id of the ntfy server Sealish started
+NTFY_CONFIG_FILE = "server.yml"  # its configuration: a process is Sealish's ntfy only when it runs with this file
+NTFY_SETTINGS_FILE = "settings.json"  # Sealish's notification settings: ntfy's port and the phones' address
 MAC_TAILSCALE = "/Applications/Tailscale.app/Contents/MacOS/Tailscale"  # Tailscale's command line on macOS
 
 
@@ -40,25 +40,25 @@ def root_from_env(environ: "os._Environ[str] | dict[str, str]") -> Path:
     not a folder, or not a Hermes home. A profile's home (…/profiles/<name>) gives its main home."""
     raw = environ.get("HERMES_HOME", "").strip()
     if not raw:
-        raise SystemExit("izmir: HERMES_HOME is not set; run purge as `hermes izmir purge`.")
+        raise SystemExit("sealish: HERMES_HOME is not set; run purge as `hermes sealish purge`.")
     home = Path(raw).expanduser()
     root = home.parent.parent if home.parent.name == "profiles" else home
     for folder in (home, root):
         if not folder.is_dir() or folder.is_symlink():
-            raise SystemExit(f"izmir: HERMES_HOME points to {folder}, which is not a Hermes home folder.")
+            raise SystemExit(f"sealish: HERMES_HOME points to {folder}, which is not a Hermes home folder.")
         if not any((folder / marker).exists() for marker in HOME_MARKERS):
-            raise SystemExit(f"izmir: {folder} does not look like a Hermes home (no {', '.join(HOME_MARKERS)}).")
+            raise SystemExit(f"sealish: {folder} does not look like a Hermes home (no {', '.join(HOME_MARKERS)}).")
     return root
 
 
 def _is_enabled(home: Path) -> bool:
-    """True when this home's .env still enables Izmir."""
+    """True when this home's .env still enables Sealish."""
     try:
         lines = (home / ".env").read_text().splitlines()
     except OSError:
         return False
     for line in lines:
-        if line.startswith("IZMIR_ENABLED="):
+        if line.startswith("SEALISH_ENABLED="):
             return line.split("=", 1)[1].strip().strip('"').lower() in ("1", "true", "yes", "on")
     return False
 
@@ -74,15 +74,15 @@ def homes(root: Path) -> list[tuple[str, Path]]:
 
 
 def targets(root: Path) -> list[tuple[str, Path]]:
-    """Izmir's data folders that exist: the shared one in the main home and one per profile."""
-    return [(name, home / "plugin-data" / "izmir") for name, home in homes(root)
-            if (home / "plugin-data" / "izmir").exists() or (home / "plugin-data" / "izmir").is_symlink()]
+    """Sealish's data folders that exist: the shared one in the main home and one per profile."""
+    return [(name, home / "plugin-data" / "sealish") for name, home in homes(root)
+            if (home / "plugin-data" / "sealish").exists() or (home / "plugin-data" / "sealish").is_symlink()]
 
 
 def check_target(root: Path, path: Path) -> Optional[str]:
-    """Why ``path`` must not be deleted, or None when it is safely one of Izmir's own data folders."""
-    if path.name != "izmir" or path.parent.name != "plugin-data":
-        return f"{path}: not an Izmir data folder"
+    """Why ``path`` must not be deleted, or None when it is safely one of Sealish's own data folders."""
+    if path.name != "sealish" or path.parent.name != "plugin-data":
+        return f"{path}: not a Sealish data folder"
     if path.is_symlink() or path.parent.is_symlink():
         return f"{path}: is a link; not followed"
     if not path.is_dir():
@@ -95,15 +95,15 @@ def check_target(root: Path, path: Path) -> Optional[str]:
 
 
 def blockers(root: Path, listener: Optional[tuple[str, int]]) -> list[str]:
-    """Reasons to refuse: a profile still serves Izmir, or Izmir still answers on its port."""
+    """Reasons to refuse: a profile still serves Sealish, or Sealish still answers on its port."""
     out = []
     for name, home in homes(root):
-        link = home / "plugins" / "izmir"
+        link = home / "plugins" / "sealish"
         if _is_enabled(home) or (name != "default" and link.is_symlink()):
-            out.append(f"profile '{name}' still serves Izmir: run `hermes izmir disable"
+            out.append(f"profile '{name}' still serves Sealish: run `hermes sealish disable"
                        f"{'' if name == 'default' else ' ' + name}`")
     if listener and _answers(*listener):
-        out.append(f"Izmir still answers on port {listener[1]}: restart the gateway (`hermes gateway restart`)")
+        out.append(f"Sealish still answers on port {listener[1]}: restart the gateway (`hermes gateway restart`)")
     return out
 
 
@@ -170,8 +170,8 @@ def _alive(pid: int) -> bool:
 
 
 def stop_ntfy(data: Path) -> bool:
-    """Stop the ntfy server that Izmir started from this data folder, if it still runs. Only a process whose
-    command line names the configuration file in Izmir's folder is stopped. Returns whether one was stopped."""
+    """Stop the ntfy server that Sealish started from this data folder, if it still runs. Only a process whose
+    command line names the configuration file in Sealish's folder is stopped. Returns whether one was stopped."""
     folder = data / NTFY_FOLDER
     try:
         pid = int((folder / NTFY_PID_FILE).read_text().strip())
@@ -201,7 +201,7 @@ def stop_ntfy(data: Path) -> bool:
 
 
 def ntfy_ports(data: Path) -> Optional[tuple[int, int]]:
-    """(ntfy's port on this machine, the HTTPS port phones use) from Izmir's notification settings; None when
+    """(ntfy's port on this machine, the HTTPS port phones use) from Sealish's notification settings; None when
     there are none or they cannot be read."""
     try:
         saved = json.loads((data / NTFY_FOLDER / NTFY_SETTINGS_FILE).read_text())
@@ -228,16 +228,16 @@ def _served(program: str) -> Optional[dict]:
     return data if isinstance(data, dict) else None
 
 
-def serve_entries(status: dict, izmir_port: Optional[int], ntfy: Optional[tuple[int, int]]) -> list[list[str]]:
-    """The `tailscale serve` arguments that take away the entries made for Izmir: the TCP entry that forwards to
-    Izmir's port on this machine, and the HTTPS entry whose only target is Izmir's ntfy port. Other entries, and
+def serve_entries(status: dict, sealish_port: Optional[int], ntfy: Optional[tuple[int, int]]) -> list[list[str]]:
+    """The `tailscale serve` arguments that take away the entries made for Sealish: the TCP entry that forwards to
+    Sealish's port on this machine, and the HTTPS entry whose only target is Sealish's ntfy port. Other entries, and
     an entry on the same port that leads somewhere else, are not listed."""
     out: list[list[str]] = []
     tcp = status.get("TCP") if isinstance(status.get("TCP"), dict) else {}
     web = status.get("Web") if isinstance(status.get("Web"), dict) else {}
     for port, entry in tcp.items():
         forward = entry.get("TCPForward") if isinstance(entry, dict) else None
-        if izmir_port and forward in (f"127.0.0.1:{izmir_port}", f"localhost:{izmir_port}"):
+        if sealish_port and forward in (f"127.0.0.1:{sealish_port}", f"localhost:{sealish_port}"):
             out.append([f"--tcp={port}", "off"])
     if ntfy:
         ntfy_port, app_port = ntfy
@@ -249,24 +249,24 @@ def serve_entries(status: dict, izmir_port: Optional[int], ntfy: Optional[tuple[
     return out
 
 
-def clear_tailscale(izmir_port: Optional[int], ntfy: Optional[tuple[int, int]]) -> list[str]:
-    """Take away the `tailscale serve` entries made for Izmir. Returns one line per entry, saying that it is gone
+def clear_tailscale(sealish_port: Optional[int], ntfy: Optional[tuple[int, int]]) -> list[str]:
+    """Take away the `tailscale serve` entries made for Sealish. Returns one line per entry, saying that it is gone
     or, when Tailscale did not allow it, the line an administrator runs. Nothing when there is no such entry."""
-    if not izmir_port and not ntfy:
+    if not sealish_port and not ntfy:
         return []
     program = _tailscale()
     status = _served(program) if program else None
     if not status:
         return []
     lines = []
-    for args in serve_entries(status, izmir_port, ntfy):
+    for args in serve_entries(status, sealish_port, ntfy):
         try:
             subprocess.run([program, "serve", *args], capture_output=True, text=True, timeout=15)
         except (OSError, subprocess.SubprocessError):
             pass
         # Verify in Tailscale's own answer rather than trusting the call.
         after = _served(program)
-        if after is not None and args not in serve_entries(after, izmir_port, ntfy):
+        if after is not None and args not in serve_entries(after, sealish_port, ntfy):
             lines.append(f"  took away the Tailscale entry: tailscale serve {' '.join(args)}")
         else:
             lines.append(f"  Tailscale still offers this machine's port; run as an administrator: "
@@ -276,33 +276,33 @@ def clear_tailscale(izmir_port: Optional[int], ntfy: Optional[tuple[int, int]]) 
 
 def run(environ: "os._Environ[str] | dict[str, str]", listener: Optional[tuple[str, int]], dry_run: bool = False,
         ask: Callable[[str], str] = input, interactive: Optional[bool] = None) -> int:
-    """Purge Izmir's data after the checks and two typed confirmations; returns how many folders were deleted.
+    """Purge Sealish's data after the checks and two typed confirmations; returns how many folders were deleted.
     HERMES_HOME (in ``environ``) decides which Hermes and is checked before anything else."""
     root = root_from_env(environ)
     found = targets(root)
     if not found:
-        print("No Izmir data found; nothing to purge.")
+        print("No Sealish data found; nothing to purge.")
         return 0
     problems = [p for p in (check_target(root, path) for _name, path in found) if p]
     if problems:
-        raise SystemExit("izmir: purge refused:\n  " + "\n  ".join(problems))
+        raise SystemExit("sealish: purge refused:\n  " + "\n  ".join(problems))
     reasons = blockers(root, listener)
     if reasons:
-        raise SystemExit("izmir: purge refused, Izmir is still in use:\n  " + "\n  ".join(reasons))
-    print("This deletes Izmir's data for every profile of this Hermes:")
+        raise SystemExit("sealish: purge refused, Sealish is still in use:\n  " + "\n  ".join(reasons))
+    print("This deletes Sealish's data for every profile of this Hermes:")
     for name, path in found:
         print(describe(name, path))
-    print("Afterwards every phone must pair again, and the chats Izmir stored are gone; there is no backup.")
-    print("An ntfy server that Izmir started is stopped, and the `tailscale serve` entries that lead to Izmir are "
+    print("Afterwards every phone must pair again, and the chats Sealish stored are gone; there is no backup.")
+    print("An ntfy server that Sealish started is stopped, and the `tailscale serve` entries that lead to Sealish are "
           "taken away.")
-    print("Hermes's own sessions, logs and settings, and Izmir's code, are not touched.")
+    print("Hermes's own sessions, logs and settings, and Sealish's code, are not touched.")
     if dry_run:
         print("Dry run: nothing was deleted.")
         return 0
     if interactive is None:
         interactive = os.isatty(0) and os.isatty(1)
     if not interactive:
-        raise SystemExit("izmir: purge asks for confirmation; run it in a terminal.")
+        raise SystemExit("sealish: purge asks for confirmation; run it in a terminal.")
     second = f"delete {len(found)} folder{'s' if len(found) != 1 else ''}"
     try:
         if ask(f"Type '{FIRST_PHRASE}' to continue: ").strip() != FIRST_PHRASE:
@@ -314,11 +314,11 @@ def run(environ: "os._Environ[str] | dict[str, str]", listener: Optional[tuple[s
     except (EOFError, KeyboardInterrupt):
         print("\nCancelled; nothing was deleted.")
         return 0
-    # What ran for Izmir outside its folders goes first: its ntfy server, then its Tailscale entries.
-    shared = root / "plugin-data" / "izmir"
+    # What ran for Sealish outside its folders goes first: its ntfy server, then its Tailscale entries.
+    shared = root / "plugin-data" / "sealish"
     ports = ntfy_ports(shared)
     if stop_ntfy(shared):
-        print("  stopped the ntfy server that Izmir had started")
+        print("  stopped the ntfy server that Sealish had started")
     for line in clear_tailscale(listener[1] if listener else None, ports):
         print(line)
     deleted, failed = 0, []
@@ -339,7 +339,7 @@ def run(environ: "os._Environ[str] | dict[str, str]", listener: Optional[tuple[s
             deleted += 1
             print(f"  deleted {path}")
     if failed:
-        raise SystemExit(f"izmir: purged {deleted} of {len(found)} folder(s); not deleted:\n  " + "\n  ".join(failed))
+        raise SystemExit(f"sealish: purged {deleted} of {len(found)} folder(s); not deleted:\n  " + "\n  ".join(failed))
     print(f"Purged {deleted} folder(s); checked: none of them exists any more. "
-          "Remove the plugin with `hermes plugins remove izmir` if you haven't.")
+          "Remove the plugin with `hermes plugins remove sealish` if you haven't.")
     return deleted

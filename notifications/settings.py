@@ -1,4 +1,4 @@
-"""Settings of the ntfy notifications: one set for the whole deployment, kept in Izmir's ``ntfy`` folder."""
+"""Settings of the ntfy notifications: one set for the whole deployment, kept in Sealish's ``ntfy`` folder."""
 
 import json
 import re
@@ -10,31 +10,31 @@ from typing import Any, NamedTuple, Optional
 
 from ..store import deployment_dir
 
-FOLDER = "ntfy"  # inside the deployment's Izmir folder: settings, ntfy's configuration, its data and its log
+FOLDER = "ntfy"  # inside the deployment's Sealish folder: settings, ntfy's configuration, its data and its log
 SETTINGS_FILE = "settings.json"  # the settings below
-SECRET_FILE = "account"  # the password of Izmir's ntfy account (made by Izmir, mode 600)
-STATE_FILE = "state.json"  # what the gateway last knew about the ntfy server, for `hermes izmir status`
-ACCOUNT = "izmir"  # Izmir's ntfy account: it may only write the topics below
-PREFIX = "izmir-"  # every topic starts with this; the access rules cover exactly this prefix
+SECRET_FILE = "account"  # the password of Sealish's ntfy account (made by Sealish, mode 600)
+STATE_FILE = "state.json"  # what the gateway last knew about the ntfy server, for `hermes sealish status`
+ACCOUNT = "sealish"  # Sealish's ntfy account: it may only write the topics below
+PREFIX = "sealish-"  # every topic starts with this; the access rules cover exactly this prefix
 TOPIC_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789"  # a topic's random part
 TOPIC_LEN = 12  # characters of the random part (about 62 bits; a guess is one request to the ntfy server)
-CHECK_TOPIC = PREFIX + "open-check"  # the topic of the check that a post without Izmir's account is refused
+CHECK_TOPIC = PREFIX + "open-check"  # the topic of the check that a post without Sealish's account is refused
 DEFAULT_PORT = 2586  # where ntfy listens, on 127.0.0.1
 DEFAULT_APP_PORT = 8443  # the HTTPS port `tailscale serve` offers ntfy on
 GRACE_S = 10.0  # a phone that asks for news within this time after a message shows it itself: no notification
 TIMEOUT_S = 10.0  # one request to the ntfy server may take this long
 TEST_EVERY_S = 60.0  # a phone may ask for one test notification in this time
 EXPERIMENTAL = "experimental"  # said wherever the notifications are named
-TOPIC_RE = re.compile(r"^izmir-[a-z0-9]{8,32}\Z")  # a phone's topic
+TOPIC_RE = re.compile(r"^sealish-[a-z0-9]{8,32}\Z")  # a phone's topic
 # Phones reach ntfy only through Tailscale: https, a ts.net name, a port. Nothing after it (\Z: not even a line break).
 APP_URL_RE = re.compile(r"^https://[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*\.ts\.net(:[0-9]{1,5})?\Z")
 NAME_RE = re.compile(r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*\.ts\.net\Z")  # a Tailscale name
 MAC_TAILSCALE = "/Applications/Tailscale.app/Contents/MacOS/Tailscale"  # Tailscale's command line on macOS
 HTTPS_HINT = ("If Tailscale prints a web address, open it and turn on HTTPS certificates; the command then finishes "
               "by itself (if it has stopped, run it again).")
-DOCS_URL = "https://github.com/serkanmulayim/izmir/blob/main/docs/chapters/notifications.md"  # every step, for people
-INSTALL_HINT = ("Install the ntfy program on this machine (https://docs.ntfy.sh/install/; the steps are in Izmir's "
-                "docs/chapters/notifications.md, section 2). Izmir starts it with the gateway.")
+DOCS_URL = "https://github.com/serkanmulayim/sealish/blob/main/docs/chapters/notifications.md"  # every step, for people
+INSTALL_HINT = ("Install the ntfy program on this machine (https://docs.ntfy.sh/install/; the steps are in Sealish's "
+                "docs/chapters/notifications.md, section 2). Sealish starts it with the gateway.")
 
 
 class Client(NamedTuple):
@@ -62,7 +62,7 @@ class Settings(NamedTuple):
 
     @property
     def url(self) -> str:
-        """The ntfy server as Izmir reaches it (the same machine)."""
+        """The ntfy server as Sealish reaches it (the same machine)."""
         return f"http://127.0.0.1:{self.port}"
 
     @property
@@ -76,7 +76,7 @@ class Settings(NamedTuple):
 
 
 def folder() -> Path:
-    """Izmir's ntfy folder (created on first use, readable by the owner only)."""
+    """Sealish's ntfy folder (created on first use, readable by the owner only)."""
     path = deployment_dir() / FOLDER
     path.mkdir(parents=True, exist_ok=True)
     path.chmod(0o700)
@@ -106,7 +106,7 @@ def save(enabled: Optional[bool] = None, app_url: Optional[str] = None, port: Op
 
 
 def secret() -> str:
-    """The password of Izmir's ntfy account: made once, kept in a file only the owner reads."""
+    """The password of Sealish's ntfy account: made once, kept in a file only the owner reads."""
     path = folder() / SECRET_FILE
     try:
         value = path.read_text().strip()

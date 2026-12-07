@@ -1,12 +1,12 @@
-"""`hermes izmir …`: enable or disable a profile, pair phones, list and revoke devices, rotate keys.
+"""`hermes sealish …`: enable or disable a profile, pair phones, list and revoke devices, rotate keys.
 
 Settings live in two places: deployment-wide (listen address and port, the address apps use) in
-``<main HERMES_HOME>/plugin-data/izmir/config.json``, shared by every profile; and per profile only whether
-Izmir is enabled, the name shown in the app and the home chat (the profile's ``.env``).
+``<main HERMES_HOME>/plugin-data/sealish/config.json``, shared by every profile; and per profile only whether
+Sealish is enabled, the name shown in the app and the home chat (the profile's ``.env``).
 
-Izmir is installed once, in the main profile. ``setup <profile>`` links that one copy into another
-profile (``<profile>/plugins/izmir`` → the main copy), so one ``hermes plugins update izmir`` updates every
-profile; each profile keeps its own chats in its own ``plugin-data/izmir``.
+Sealish is installed once, in the main profile. ``setup <profile>`` links that one copy into another
+profile (``<profile>/plugins/sealish`` → the main copy), so one ``hermes plugins update sealish`` updates every
+profile; each profile keeps its own chats in its own ``plugin-data/sealish``.
 """
 
 import argparse
@@ -34,7 +34,7 @@ DEFAULT_PORT = 8790  # same default as the adapter
 DEFAULT_HOST = "127.0.0.1"  # loopback only; a tunnel or proxy exposes it
 LOOPBACK = ("127.0.0.1", "localhost", "::1")  # addresses that stay on this machine
 TAILNET = ipaddress.ip_network("100.64.0.0/10")  # the address range Tailscale gives machines
-PINNED = "Izmir's own certificate, by its fingerprint in the QR (certificate pinning)"
+PINNED = "Sealish's own certificate, by its fingerprint in the QR (certificate pinning)"
 PUBLIC = "the proxy's public certificate (checked against public certificate authorities)"
 PASSPHRASE_HELP = ("Typed in the app when a phone pairs, so a QR alone can't pair; it never crosses the network. "
                    "Make it complex and long: five or more random words, or a long mix of letters, digits and "
@@ -45,21 +45,21 @@ PROFILE_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")  # Hermes's rule for pr
 
 
 def setup(parser: argparse.ArgumentParser) -> None:
-    """Define `hermes izmir` subcommands."""
-    sub = parser.add_subparsers(dest="izmir_cmd", required=True)
-    s = sub.add_parser("setup", help="Enable Izmir for this profile; the first setup also sets the shared settings")
+    """Define `hermes sealish` subcommands."""
+    sub = parser.add_subparsers(dest="sealish_cmd", required=True)
+    s = sub.add_parser("setup", help="Enable Sealish for this profile; the first setup also sets the shared settings")
     s.add_argument("--port", type=int, default=None,
-                   help=f"Port Izmir listens on, shared by all profiles (default {DEFAULT_PORT}; asks before "
+                   help=f"Port Sealish listens on, shared by all profiles (default {DEFAULT_PORT}; asks before "
                         "changing an existing one)")
     s.add_argument("--host", default=None,
-                   help=f"Address Izmir listens on, shared by all profiles (default {DEFAULT_HOST}: this machine "
+                   help=f"Address Sealish listens on, shared by all profiles (default {DEFAULT_HOST}: this machine "
                         "only, reached through a tunnel; 0.0.0.0: every network of this machine)")
     s.add_argument("--app-address", default=None,
-                   help="host:port your phone uses to reach Izmir (e.g. a LAN IP, a Tailscale name, or the "
+                   help="host:port your phone uses to reach Sealish (e.g. a LAN IP, a Tailscale name, or the "
                         "machine running the tunnel). Put in the pairing QR so the app needs no typing")
     s.add_argument("--tls-proxy", action=argparse.BooleanOptionalAction, default=None,
-                   help="HTTPS ends at a proxy in front of Izmir (Cloudflare Tunnel, Caddy, nginx); apps then check "
-                        "the proxy's public certificate instead of pinning Izmir's. Apps paired before a change "
+                   help="HTTPS ends at a proxy in front of Sealish (Cloudflare Tunnel, Caddy, nginx); apps then check "
+                        "the proxy's public certificate instead of pinning Sealish's. Apps paired before a change "
                         "pair again")
     s.add_argument("--ecc-only-phones", action=argparse.BooleanOptionalAction, default=None,
                    help="Allow phones that only support elliptic-curve cryptography (below Android 17 or iOS 26); "
@@ -70,24 +70,24 @@ def setup(parser: argparse.ArgumentParser) -> None:
     s.add_argument("--yes", action="store_true", help="Change the shared address or port without asking")
     s.add_argument("--quiet", action="store_true", help=argparse.SUPPRESS)  # used for linked profiles
     s.add_argument("profile", nargs="?", default=None,
-                   help="Another profile to enable: links this Izmir into it (run from the main profile, where "
-                        "Izmir is installed). Leave out to set up this profile")
+                   help="Another profile to enable: links this Sealish into it (run from the main profile, where "
+                        "Sealish is installed). Leave out to set up this profile")
     d = sub.add_parser("disable", help="Stop serving this profile in the app (the others keep running)")
     d.add_argument("profile", nargs="?", default=None,
                    help="Another profile to disable and unlink (run from the main profile)")
     sub.add_parser("status", help="Show the shared settings and whether this profile is enabled")
-    sub.add_parser("pair", help=f"Show a pairing QR and text for a new phone (all Izmir profiles; valid "
+    sub.add_parser("pair", help=f"Show a pairing QR and text for a new phone (all Sealish profiles; valid "
                                 f"{PAIR_CODE_TTL_S // 60} minutes, single use)")
     pp = sub.add_parser("passphrase", help="Set or change the pairing passphrase (asked in the app when a phone pairs)")
     pp.add_argument("--remove", action="store_true", help="Pair without a passphrase from now on")
-    h = sub.add_parser("home", help="The home chat of this profile: cron results (deliver: izmir) and "
-                                    "`hermes send --to izmir` arrive there")
+    h = sub.add_parser("home", help="The home chat of this profile: cron results (deliver: sealish) and "
+                                    "`hermes send --to sealish` arrive there")
     h.add_argument("state", nargs="?", choices=("on", "off"), help="Turn it on or off (leave out to show it)")
     h.add_argument("--name", default=None, help=f'Its title when it is created (default "{DEFAULT_HOME_NAME}")')
     v = sub.add_parser("voice", help="Let apps offer voice messages for this profile (the models are set in Hermes: "
                                      "stt.provider, tts.provider)")
     v.add_argument("state", nargs="?", choices=("on", "off"), help="Turn it on or off (leave out to show it)")
-    n = sub.add_parser("ntfy", help="Push notifications through ntfy (experimental), for every profile Izmir serves: the "
+    n = sub.add_parser("ntfy", help="Push notifications through ntfy (experimental), for every profile Sealish serves: the "
                                     "phone's ntfy app shows \"You have messages\" while the app is closed. Needs "
                                     "Tailscale and the ntfy program on this machine")
     n.add_argument("state", nargs="?", choices=("on", "off", "test"),
@@ -102,16 +102,16 @@ def setup(parser: argparse.ArgumentParser) -> None:
     k.add_argument("--relock", action="store_true",
                    help="Also encrypt every stored message again with the new key and delete the older keys (a copy "
                         "of chats.db from before no longer opens; safe to stop and run again)")
-    pg = sub.add_parser("purge", help="Delete Izmir's data for every profile: paired devices, keys, chats (asks "
+    pg = sub.add_parser("purge", help="Delete Sealish's data for every profile: paired devices, keys, chats (asks "
                                       "twice; disable every profile first)")
     pg.add_argument("--dry-run", action="store_true", help="Show what would be deleted, change nothing")
 
 
 def profile_values(name: str) -> dict[str, str]:
-    """Env values that enable Izmir for this profile."""
-    values = {"IZMIR_ENABLED": "true", "IZMIR_ALLOWED_USERS": "owner"}
+    """Env values that enable Sealish for this profile."""
+    values = {"SEALISH_ENABLED": "true", "SEALISH_ALLOWED_USERS": "owner"}
     if name:
-        values["IZMIR_NAME"] = name
+        values["SEALISH_NAME"] = name
     return values
 
 
@@ -119,13 +119,13 @@ def settle_shared(host: Optional[str], port: Optional[int], confirm: Callable[[s
                   app_address: Optional[str] = None, tls_proxy: Optional[bool] = None) -> dict:
     """Shared settings after this setup: address and port kept unless a change is asked for and confirmed."""
     if port is not None and not 1 <= port <= 65535:
-        raise SystemExit("izmir: --port must be 1-65535")
+        raise SystemExit("sealish: --port must be 1-65535")
     current = load_shared_config()
     if current is None:
         chosen = {"host": host or DEFAULT_HOST, "port": port or DEFAULT_PORT, "app_address": app_address or "",
                   "tls_proxy": bool(tls_proxy)}
         save_shared_config(chosen["host"], chosen["port"], chosen["app_address"], chosen["tls_proxy"])
-        print(f"Shared Izmir listener set to {chosen['host']}:{chosen['port']} (used by every profile).")
+        print(f"Shared Sealish listener set to {chosen['host']}:{chosen['port']} (used by every profile).")
         return chosen
     if app_address is not None and app_address != current["app_address"]:
         save_shared_config(current["host"], current["port"], app_address)
@@ -136,24 +136,24 @@ def settle_shared(host: Optional[str], port: Optional[int], confirm: Callable[[s
         current["tls_proxy"] = tls_proxy
         # Apps choose how to trust the server when they pair, so a switch needs a new pairing.
         print("HTTPS proxy route " + ("on: apps check the proxy's public certificate." if tls_proxy else
-                                      "off: apps pin Izmir's own certificate.")
+                                      "off: apps pin Sealish's own certificate.")
               + " Apps paired before this change must pair again.")
     wanted = {"host": host or current["host"], "port": port or current["port"]}
     if (wanted["host"], wanted["port"]) == (current["host"], current["port"]):
-        print(f"Izmir already listens on {current['host']}:{current['port']} for this Hermes; keeping it.")
+        print(f"Sealish already listens on {current['host']}:{current['port']} for this Hermes; keeping it.")
         return current
-    question = (f"Izmir already listens on {current['host']}:{current['port']} for every profile. "
+    question = (f"Sealish already listens on {current['host']}:{current['port']} for every profile. "
                 f"Change it to {wanted['host']}:{wanted['port']} for all of them?")
     if not confirm(question):
         print(f"Kept {current['host']}:{current['port']}.")
         return current
     save_shared_config(wanted["host"], wanted["port"])
-    print(f"Shared Izmir listener changed to {wanted['host']}:{wanted['port']}. Update your tunnel if it points "
+    print(f"Shared Sealish listener changed to {wanted['host']}:{wanted['port']}. Update your tunnel if it points "
           "at the old port.")
     return {**current, **wanted}
 
 
-MESSAGING_HINT = ("Izmir needs Hermes's messaging libraries, which are not installed. Add them with: "
+MESSAGING_HINT = ("Sealish needs Hermes's messaging libraries, which are not installed. Add them with: "
                   "hermes pm install --extra messaging")
 
 
@@ -163,7 +163,7 @@ def messaging_missing() -> bool:
 
 
 def _root_home() -> Path:
-    """The main Hermes home (where Izmir is installed once)."""
+    """The main Hermes home (where Sealish is installed once)."""
     from hermes_constants import get_hermes_home
     home = get_hermes_home()
     return home.parent.parent if home.parent.name == "profiles" else home
@@ -174,7 +174,7 @@ def _profile_home(name: str) -> Path:
     root = _root_home()
     home = root if name == "default" else root / "profiles" / name
     if not home.is_dir():
-        raise SystemExit(f"izmir: no profile named '{name}' (see `hermes profile list`)")
+        raise SystemExit(f"sealish: no profile named '{name}' (see `hermes profile list`)")
     return home
 
 
@@ -185,33 +185,33 @@ def _run_hermes(profile: str, *args: str) -> None:
     done = subprocess.run(argv, capture_output=True, text=True)  # its output is shown only when it fails
     if done.returncode != 0:
         print(done.stdout + done.stderr)
-        raise SystemExit(f"izmir: `hermes {'-p ' + profile + ' ' if profile != 'default' else ''}{' '.join(args)}` failed")
+        raise SystemExit(f"sealish: `hermes {'-p ' + profile + ' ' if profile != 'default' else ''}{' '.join(args)}` failed")
 
 
 def link_into(name: str) -> Path:
-    """Link this Izmir into profile ``name`` (``<profile>/plugins/izmir`` → this copy); returns the link."""
+    """Link this Sealish into profile ``name`` (``<profile>/plugins/sealish`` → this copy); returns the link."""
     source = Path(__file__).resolve().parent
-    link = _profile_home(name) / "plugins" / "izmir"
+    link = _profile_home(name) / "plugins" / "sealish"
     if link.is_symlink():
         if link.resolve() == source:
             return link
         link.unlink()  # points elsewhere (an old location): repoint it
     elif link.exists():
-        raise SystemExit(f"izmir: profile '{name}' has its own copy of Izmir. Remove it first: "
-                         f"hermes -p {name} plugins remove izmir")
+        raise SystemExit(f"sealish: profile '{name}' has its own copy of Sealish. Remove it first: "
+                         f"hermes -p {name} plugins remove sealish")
     link.parent.mkdir(parents=True, exist_ok=True)
     os.symlink(source, link, target_is_directory=True)
     return link
 
 
 def _setup_other(args: argparse.Namespace) -> None:
-    """`setup NAME`: link Izmir into profile NAME, enable the plugin there, then run setup in NAME."""
+    """`setup NAME`: link Sealish into profile NAME, enable the plugin there, then run setup in NAME."""
     name = args.profile
     if name == profile_id():
-        raise SystemExit("izmir: that is this profile; run setup without a profile name")
+        raise SystemExit("sealish: that is this profile; run setup without a profile name")
     link_into(name)
-    _run_hermes(name, "plugins", "enable", "izmir")
-    forwarded = ["izmir", "setup"]
+    _run_hermes(name, "plugins", "enable", "sealish")
+    forwarded = ["sealish", "setup"]
     for flag, value in (("--host", args.host), ("--port", args.port), ("--app-address", args.app_address),
                         ("--name", args.name or None)):
         if value is not None:
@@ -225,21 +225,22 @@ def _setup_other(args: argparse.Namespace) -> None:
 
 def _disable_other(name: str) -> None:
     """`disable NAME`: stop serving profile NAME, disable the plugin there and remove the link."""
-    link = _profile_home(name) / "plugins" / "izmir"
+    link = _profile_home(name) / "plugins" / "sealish"
     if not link.is_symlink():
         if not link.exists():
-            raise SystemExit(f"izmir: profile '{name}' does not use Izmir; nothing to disable.")
-        raise SystemExit(f"izmir: profile '{name}' has its own copy of Izmir. Use: hermes -p {name} izmir disable")
-    _run_hermes(name, "izmir", "disable")
-    _run_hermes(name, "plugins", "disable", "izmir")
+            raise SystemExit(f"sealish: profile '{name}' does not use Sealish; nothing to disable.")
+        raise SystemExit(f"sealish: profile '{name}' has its own copy of Sealish. "
+                         f"Use: hermes -p {name} sealish disable")
+    _run_hermes(name, "sealish", "disable")
+    _run_hermes(name, "plugins", "disable", "sealish")
     link.unlink()
-    print(f"Izmir unlinked from profile '{name}'.")
+    print(f"Sealish unlinked from profile '{name}'.")
 
 
 def _cmd() -> str:
-    """`hermes [-p <profile>] izmir` for this profile, as the user would type it."""
+    """`hermes [-p <profile>] sealish` for this profile, as the user would type it."""
     pid = profile_id()
-    return "hermes izmir" if pid == "default" else f"hermes -p {pid} izmir"
+    return "hermes sealish" if pid == "default" else f"hermes -p {pid} sealish"
 
 
 def _ask(question: str) -> bool:
@@ -253,7 +254,7 @@ def _ask(question: str) -> bool:
 
 
 def post_quantum_line() -> str:
-    """Whether this Izmir pairs phones in post-quantum mode, for `status` (there is no setting: it depends only on
+    """Whether this Sealish pairs phones in post-quantum mode, for `status` (there is no setting: it depends only on
     what this Hermes's Python can do)."""
     if crypto.pq_available():
         return (f"on for every phone that supports it (Android 17+, iOS 26+); others pair with P-256 "
@@ -298,7 +299,7 @@ def settle_ecc_only(allow: bool, confirm: Callable[[str], bool]) -> bool:
     setting already refuses them (from an earlier setting) are offered for revoking too."""
     shared = load_shared_config()
     if shared is None:
-        raise SystemExit(f"izmir: run `{_cmd()} setup` first.")
+        raise SystemExit(f"sealish: run `{_cmd()} setup` first.")
     allowed = shared["allow_ecc_only_phones"]
     if allow:
         if not allowed:
@@ -392,9 +393,9 @@ def print_pair_code(store: Store) -> str:
                                store.keyring.pq_fingerprint if crypto.pq_available() else None)
     print()
     print(qr.terminal(text))
-    print(f"  Scan this in your Izmir app, or paste the text:\n\n  {text}\n")
+    print(f"  Scan this in your Sealish app, or paste the text:\n\n  {text}\n")
     print(f"  Valid for {PAIR_CODE_TTL_S // 60} minutes, single use; earlier codes no longer work. Pairs with every "
-          "Izmir profile of this Hermes.")
+          "Sealish profile of this Hermes.")
     if passphrase:
         print("  The app asks for the pairing passphrase.")
     if not allowed:
@@ -423,15 +424,15 @@ def _ago(ts) -> str:
 
 
 def _enabled() -> bool:
-    """Whether this profile has Izmir enabled (IZMIR_ENABLED)."""
+    """Whether this profile has Sealish enabled (SEALISH_ENABLED)."""
     from hermes_cli.config import get_env_value
-    return (get_env_value("IZMIR_ENABLED") or "").strip().lower() in ("1", "true", "yes")
+    return (get_env_value("SEALISH_ENABLED") or "").strip().lower() in ("1", "true", "yes")
 
 
 def _sethome_chat() -> str:
-    """Chat id that `/sethome` saved as Izmir's home in Hermes's config.yaml, or ""."""
+    """Chat id that `/sethome` saved as Sealish's home in Hermes's config.yaml, or ""."""
     from hermes_cli.config import load_config
-    platform = ((load_config() or {}).get("platforms") or {}).get("izmir")
+    platform = ((load_config() or {}).get("platforms") or {}).get("sealish")
     home = platform.get("home_channel") if isinstance(platform, dict) else None
     return str(home.get("chat_id") or "") if isinstance(home, dict) else ""
 
@@ -440,13 +441,13 @@ def _clear_sethome_chat() -> None:
     """Remove the home `/sethome` saved in config.yaml (Hermes falls back to it when the .env value is empty)."""
     from hermes_cli.config import load_config, save_config
     config = load_config()
-    platform = (config.get("platforms") or {}).get("izmir")
+    platform = (config.get("platforms") or {}).get("sealish")
     if isinstance(platform, dict) and platform.pop("home_channel", None) is not None:
         save_config(config)
 
 
 def home_on() -> bool:
-    """Whether this profile has a home chat (IZMIR_HOME_CHANNEL, or one set with `/sethome`)."""
+    """Whether this profile has a home chat (SEALISH_HOME_CHANNEL, or one set with `/sethome`)."""
     from hermes_cli.config import get_env_value
     return bool((get_env_value(HOME_ENV) or "").strip() or _sethome_chat())
 
@@ -468,7 +469,7 @@ def set_home(state: Optional[str], name: Optional[str] = None) -> None:
 
 
 def voice_set() -> bool:
-    """Whether this profile lets apps offer voice messages (IZMIR_VOICE)."""
+    """Whether this profile lets apps offer voice messages (SEALISH_VOICE)."""
     from hermes_cli.config import get_env_value
     return (get_env_value(VOICE_ENV) or "").strip().lower() in ("1", "true", "yes")
 
@@ -490,7 +491,7 @@ def home_line() -> str:
         return f"off (turn on: {_cmd()} home on)"
     from hermes_cli.config import get_env_value
     name = (get_env_value(HOME_NAME_ENV) or "").strip() or DEFAULT_HOME_NAME
-    return f'on, "{name}": cron `deliver: izmir` and `hermes send --to izmir "…"` arrive there'
+    return f'on, "{name}": cron `deliver: sealish` and `hermes send --to sealish "…"` arrive there'
 
 
 # Said after a new KEK started without a re-lock: what it covers, and how to cover the stored messages too.
@@ -522,7 +523,7 @@ def relock_report(store: Store) -> str:
 
 
 def _profiles() -> list[tuple[str, bool]]:
-    """Every profile of this Hermes ("default" first) and whether Izmir is enabled in it (its .env)."""
+    """Every profile of this Hermes ("default" first) and whether Sealish is enabled in it (its .env)."""
     root = _root_home()
     homes = [("default", root)] + [(p.name, p) for p in sorted((root / "profiles").glob("*"))
                                    if p.is_dir() and PROFILE_NAME.fullmatch(p.name)]
@@ -532,7 +533,7 @@ def _profiles() -> list[tuple[str, bool]]:
             lines = (home / ".env").read_text().splitlines()
         except OSError:
             lines = []
-        flag = next((l.split("=", 1)[1].strip().strip('"').lower() for l in lines if l.startswith("IZMIR_ENABLED=")), "")
+        flag = next((l.split("=", 1)[1].strip().strip('"').lower() for l in lines if l.startswith("SEALISH_ENABLED=")), "")
         out.append((name, flag in ("1", "true", "yes")))
     return out
 
@@ -602,7 +603,7 @@ def address_warning(route: str, address: str) -> Optional[str]:
         return (f"{host} is not this machine's address. Keep it if your router forwards that address's port here;"
                 " if another computer forwards to this one (a tunnel), choose 1.")
     if route == "1" and any(not ip.startswith("127.") and ipaddress.ip_address(ip) not in TAILNET for ip in mine):
-        return (f"{host} is this machine's own address, but with 1 Izmir accepts connections from this machine "
+        return (f"{host} is this machine's own address, but with 1 Sealish accepts connections from this machine "
                 "only, so phones can't reach it there. For phones on this network, choose 2.")
     return None
 
@@ -611,9 +612,9 @@ def print_route_help(route: str, shared: dict) -> None:
     """What else is needed for the chosen route, with this setup's values."""
     port = shared["port"]
     if route == "2":
-        print(f"Izmir accepts connections on all of this machine's networks at port {port}.")
+        print(f"Sealish accepts connections on all of this machine's networks at port {port}.")
     elif route == "1":
-        print(f"Izmir accepts connections from this machine only (127.0.0.1:{port}). Start one forwarder:")
+        print(f"Sealish accepts connections from this machine only (127.0.0.1:{port}). Start one forwarder:")
         print(f"  Tailscale, here (as an administrator): tailscale serve --bg --tcp={port} tcp://127.0.0.1:{port}")
         print(f"  SSH tunnel, on a computer the phone reaches: ssh -N -g -L {port}:127.0.0.1:{port} "
               "<user>@<this machine>")
@@ -634,7 +635,7 @@ def https_check_line(shared: dict) -> str:
     """The live HTTPS self-check against the running listener, as one line for `status`."""
     cert = deployment_dir() / "tls.pem"
     if not cert.exists():
-        return "not run (Izmir has not started yet: restart the gateway)"
+        return "not run (Sealish has not started yet: restart the gateway)"
     # On its own thread, so it works whether or not the caller already runs an event loop.
     with concurrent.futures.ThreadPoolExecutor(1) as pool:
         passphrase = load_passphrase()
@@ -644,20 +645,20 @@ def https_check_line(shared: dict) -> str:
     if problem is None:
         return "passed"
     if problem.startswith("nothing answers"):
-        return f"failed: {problem}. Is the gateway running with Izmir enabled? (hermes gateway restart)"
+        return f"failed: {problem}. Is the gateway running with Sealish enabled? (hermes gateway restart)"
     return f"failed: {problem}"
 
 
 def print_proxy_help(shared: dict) -> None:
-    """How to put an HTTPS proxy (Cloudflare Tunnel or another) in front of Izmir, with this setup's values."""
+    """How to put an HTTPS proxy (Cloudflare Tunnel or another) in front of Sealish, with this setup's values."""
     port, cert = shared["port"], deployment_dir() / "tls.pem"
     host = shared.get("app_address", "").rsplit(":", 1)[0] or "<your host name>"
-    print("The proxy forwards to Izmir here and checks Izmir's certificate. Cloudflare Tunnel, in its config.yml:")
+    print("The proxy forwards to Sealish here and checks Sealish's certificate. Cloudflare Tunnel, in its config.yml:")
     print("    ingress:")
     print(f"      - hostname: {host}")
     print(f"        service: https://127.0.0.1:{port}")
     print("        originRequest:")
-    print("          originServerName: izmir")
+    print("          originServerName: sealish")
     print(f"          caPool: {cert}")
     print("      - service: http_status:404")
     print(f"Other proxies (Caddy, nginx): forward to https://127.0.0.1:{port}, trusting {cert}.")
@@ -678,7 +679,7 @@ def _prompt(question: str, default: str = "") -> str:
         answer = input(f"{question}{f' [{default}]' if default else ''}: ").strip()
     except (EOFError, KeyboardInterrupt):
         print()
-        raise SystemExit("izmir: setup cancelled")
+        raise SystemExit("sealish: setup cancelled")
     return answer or default
 
 
@@ -688,7 +689,7 @@ def _secret(question: str) -> str:
         return getpass.getpass(f"{question}: ")
     except (EOFError, KeyboardInterrupt):
         print()
-        raise SystemExit("izmir: cancelled")
+        raise SystemExit("sealish: cancelled")
 
 
 def ask_passphrase() -> str:
@@ -704,9 +705,9 @@ def ask_passphrase() -> str:
 
 
 def interactive_setup_all() -> None:
-    """`hermes izmir setup` with no arguments: the shared settings once, then which profiles to serve."""
+    """`hermes sealish setup` with no arguments: the shared settings once, then which profiles to serve."""
     from hermes_cli.gateway_setup_wizard import save_env_values
-    print("Izmir setup. Enter keeps the value in brackets.\n")
+    print("Sealish setup. Enter keeps the value in brackets.\n")
     shared = load_shared_config()
     port = (shared or {}).get("port", DEFAULT_PORT)
     current = route_of(shared)  # asked on every run; Enter keeps it
@@ -723,7 +724,7 @@ def interactive_setup_all() -> None:
     if shared and route != current and "3" in (route, current):
         print("  Switching to or from the proxy route: apps paired before must pair again.")
     example = {"1": f"my-hermes:{port} (Tailscale name) or the tunnel computer's IP",
-               "2": f"192.168.1.20:{port}", "3": "izmir.example.com"}[route]
+               "2": f"192.168.1.20:{port}", "3": "sealish.example.com"}[route]
     print(f"\nThe address your phone dials goes into the QR (e.g. {example}); empty: type it in the app.")
     saved = (shared or {}).get("app_address", "")
     suggested = saved if saved and route == current else (f"{lan_ip()}:{port}" if route == "2" and lan_ip() else "")
@@ -780,13 +781,13 @@ def interactive_setup_all() -> None:
             print(f"  ✓ {name} is served.")
         elif on and name not in chosen:
             if name == profile_id():
-                save_env_values(IZMIR_ENABLED="false")
+                save_env_values(SEALISH_ENABLED="false")
             else:
                 _disable_other(name)
             print(f"  ✓ {name} is no longer served.")
     served = [name for name, _ in profiles if name in chosen]
     if served:
-        print(f'\nHome chat ("{DEFAULT_HOME_NAME}"): cron results (`deliver: izmir`) and `hermes send --to izmir` '
+        print(f'\nHome chat ("{DEFAULT_HOME_NAME}"): cron results (`deliver: sealish`) and `hermes send --to sealish` '
               "arrive there.")
         state = "on" if _prompt("Turn it on for the served profiles? (y/n)", "y" if home_on() else "n"
                                 ).lower().startswith("y") else "off"
@@ -794,7 +795,7 @@ def interactive_setup_all() -> None:
             if name == profile_id():
                 set_home(state)
             else:
-                _run_hermes(name, "izmir", "home", state)
+                _run_hermes(name, "sealish", "home", state)
         print(f"  ✓ Home chat {state}.")
         print("\nVoice messages: the app records them and Hermes transcribes them (models: stt.provider in Hermes).")
         state = "on" if _prompt("Turn them on for the served profiles? (y/n)", "y" if voice_set() else "n"
@@ -803,7 +804,7 @@ def interactive_setup_all() -> None:
             if name == profile_id():
                 save_env_values(**{VOICE_ENV: "true" if state == "on" else "false"})
             else:
-                _run_hermes(name, "izmir", "voice", state)
+                _run_hermes(name, "sealish", "voice", state)
         print(f"  ✓ Voice messages {state}.")
     print("\nDone. Restart the gateway: hermes gateway restart")
     print(f"Then pair your phone: {_cmd()} pair")
@@ -811,31 +812,31 @@ def interactive_setup_all() -> None:
 
 def handle(args: argparse.Namespace) -> None:
     """Run the chosen subcommand."""
-    if args.izmir_cmd == "setup" and getattr(args, "profile", None):
+    if args.sealish_cmd == "setup" and getattr(args, "profile", None):
         _setup_other(args)
         return
-    if (args.izmir_cmd == "setup" and not any(getattr(args, k, None) for k in ("host", "port", "app_address", "name",
+    if (args.sealish_cmd == "setup" and not any(getattr(args, k, None) for k in ("host", "port", "app_address", "name",
                                                                                "yes", "quiet"))
             and getattr(args, "tls_proxy", None) is None and getattr(args, "ecc_only_phones", None) is None
             and os.isatty(0) and os.isatty(1)):
         if messaging_missing():
-            raise SystemExit(f"izmir: {MESSAGING_HINT}")
+            raise SystemExit(f"sealish: {MESSAGING_HINT}")
         interactive_setup_all()
         return
-    if args.izmir_cmd == "disable" and getattr(args, "profile", None):
+    if args.sealish_cmd == "disable" and getattr(args, "profile", None):
         _disable_other(args.profile)
         return
-    if args.izmir_cmd == "purge":
+    if args.sealish_cmd == "purge":
         from . import purge
         shared = load_shared_config()
         purge.run(os.environ, (shared["host"], shared["port"]) if shared else None,
                   dry_run=getattr(args, "dry_run", False))
         return
-    if args.izmir_cmd in ("setup", "disable", "status"):
+    if args.sealish_cmd in ("setup", "disable", "status"):
         from hermes_cli.gateway_setup_wizard import save_env_values
-        if args.izmir_cmd == "setup":
+        if args.sealish_cmd == "setup":
             if messaging_missing():
-                raise SystemExit(f"izmir: {MESSAGING_HINT}")
+                raise SystemExit(f"sealish: {MESSAGING_HINT}")
             shared = settle_shared(args.host, args.port, (lambda q: True) if args.yes else _ask, args.app_address,
                                    getattr(args, "tls_proxy", None))
             save_env_values(**profile_values(args.name))
@@ -845,16 +846,16 @@ def handle(args: argparse.Namespace) -> None:
                 return
             if not load_shared_config()["allow_ecc_only_phones"] and not crypto.pq_available():
                 print(NOBODY_PAIRS.format(cmd=_cmd()))
-            print(f"Izmir enabled for profile '{profile_id()}'. Restart the gateway: hermes gateway restart. "
+            print(f"Sealish enabled for profile '{profile_id()}'. Restart the gateway: hermes gateway restart. "
                   f"Then pair: {_cmd()} pair")
             print_route_help(route_of(shared), shared)
             if route_of(shared) == "2":
                 print(f"For phones on this machine's network instead: {_cmd()} setup --host 0.0.0.0 --yes")
             if not shared.get("app_address"):
                 print(f"Tip: `{_cmd()} setup --app-address <host:port>` puts the phone's address into the pairing QR.")
-        elif args.izmir_cmd == "disable":
-            save_env_values(IZMIR_ENABLED="false")
-            print(f"Izmir disabled for profile '{profile_id()}'. Restart the gateway: hermes gateway restart. "
+        elif args.sealish_cmd == "disable":
+            save_env_values(SEALISH_ENABLED="false")
+            print(f"Sealish disabled for profile '{profile_id()}'. Restart the gateway: hermes gateway restart. "
                   "The listener closes when no profile uses it.")
         else:
             shared = load_shared_config()
@@ -875,20 +876,20 @@ def handle(args: argparse.Namespace) -> None:
             if messaging_missing():
                 print(MESSAGING_HINT)
         return
-    if args.izmir_cmd == "home":
+    if args.sealish_cmd == "home":
         if args.state or args.name is not None:
             set_home(args.state, args.name)
             print("Restart the gateway to apply: hermes gateway restart")
         print("Home chat: " + home_line())
         return
-    if args.izmir_cmd == "voice":
+    if args.sealish_cmd == "voice":
         if args.state:
             from hermes_cli.gateway_setup_wizard import save_env_values
             save_env_values(**{VOICE_ENV: "true" if args.state == "on" else "false"})
             print("Restart the gateway to apply: hermes gateway restart")
         print("Voice messages: " + voice_line())
         return
-    if args.izmir_cmd == "ntfy":
+    if args.sealish_cmd == "ntfy":
         if args.state == "test":
             store = devices_store()
             try:
@@ -904,7 +905,7 @@ def handle(args: argparse.Namespace) -> None:
             print("Restart the gateway to apply: hermes gateway restart")
         print("Notifications: " + notifications.line(_cmd()))
         return
-    if args.izmir_cmd == "passphrase":
+    if args.sealish_cmd == "passphrase":
         if getattr(args, "remove", False):
             save_passphrase(None)
             print("Pairing passphrase removed: phones pair with the QR alone.")
@@ -915,9 +916,9 @@ def handle(args: argparse.Namespace) -> None:
         return
     store = devices_store()  # devices, codes and keys are shared by all profiles of this Hermes
     try:
-        if args.izmir_cmd == "pair":
+        if args.sealish_cmd == "pair":
             print_pair_code(store)
-        elif args.izmir_cmd == "devices":
+        elif args.sealish_cmd == "devices":
             rows = store.devices()
             if not rows:
                 print(f"No paired devices. Run `{_cmd()} pair`.")
@@ -928,7 +929,7 @@ def handle(args: argparse.Namespace) -> None:
                       f"{state}")
             for line in ecc_only_warning(store):
                 print(line)
-        elif args.izmir_cmd == "revoke":
+        elif args.sealish_cmd == "revoke":
             # One device per call, named by enough of its id: an empty or short argument, or one that fits several
             # devices, revokes nothing (it used to revoke every device it fitted).
             wanted = str(args.device_id).strip()
@@ -945,7 +946,7 @@ def handle(args: argparse.Namespace) -> None:
                 store.revoke_devices([found[0]["id"]])
                 print("Revoked 1 device(s).")
                 print(REVOKED_NOTE.format(cmd=_cmd()))
-        elif args.izmir_cmd == "rotate-keys":
+        elif args.sealish_cmd == "rotate-keys":
             store.keyring.rotate()
             announce_new_key(store)
             print("New encryption key started. Paired apps fetch it automatically.")

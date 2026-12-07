@@ -1,4 +1,4 @@
-"""The command line of the notifications: `hermes izmir ntfy [on|off|test]`, the status line, the setup question."""
+"""The command line of the notifications: `hermes sealish ntfy [on|off|test]`, the status line, the setup question."""
 
 import asyncio
 from typing import Any, Callable, Optional
@@ -12,7 +12,7 @@ NEEDS_TAILSCALE = "The notifications need Tailscale on this machine"  # said whe
 
 
 def line(cmd: str) -> str:
-    """Status of the notifications, for `hermes izmir status` and `hermes izmir ntfy`."""
+    """Status of the notifications, for `hermes sealish status` and `hermes sealish ntfy`."""
     settings = cfg.load()
     if not settings.enabled:
         return f"off (turn on: {cmd} ntfy on; {cfg.EXPERIMENTAL})"
@@ -52,7 +52,7 @@ def turn_on(program: Optional[str] = None, out: Callable[[str], None] = print, b
     if brief:
         out(f"✓ Notifications on. Two steps remain on this machine (the ntfy program, one Tailscale line): {cfg.DOCS_URL}")
         return True
-    out(f"{LABEL}: on, for every profile Izmir serves. Details: {cfg.DOCS_URL}")
+    out(f"{LABEL}: on, for every profile Sealish serves. Details: {cfg.DOCS_URL}")
     print_steps(settings, out)
     return True
 
@@ -89,7 +89,7 @@ async def _test(devices: Any) -> list[str]:
     closed = await NtfyServer(settings).check_closed()
     if closed:
         return [f"Not sent: {closed}. Is the gateway running? (hermes gateway restart)"]
-    lines.append("The ntfy server refuses posts without Izmir's account.")
+    lines.append("The ntfy server refuses posts without Sealish's account.")
     phones, posted, problem = await post_all(devices)
     if not phones:
         lines.append("No phone has its notifications on (in the app: Settings → Notify through ntfy).")
@@ -111,7 +111,7 @@ async def _test(devices: Any) -> list[str]:
 
 
 def send_test(devices: Any, out: Callable[[str], None] = print) -> None:
-    """`hermes izmir ntfy test`: say whether the ntfy server is closed to others, post to every phone, and check
+    """`hermes sealish ntfy test`: say whether the ntfy server is closed to others, post to every phone, and check
     the phones' address."""
     settings = cfg.load()
     if not settings.enabled:

@@ -16,7 +16,7 @@ OUT = ROOT / "docs" / "openapi.json"  # the published spec
 
 def load_openapi():
     """The plugin's openapi.py as a standalone module (it imports only the standard library)."""
-    spec = importlib.util.spec_from_file_location("izmir_openapi", ROOT / "openapi.py")
+    spec = importlib.util.spec_from_file_location("sealish_openapi", ROOT / "openapi.py")
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module  # NamedTuple needs the module registered
     spec.loader.exec_module(module)
@@ -24,7 +24,7 @@ def load_openapi():
 
 
 def plugin_version() -> str:
-    """Izmir's version from plugin.yaml."""
+    """Sealish's version from plugin.yaml."""
     for line in (ROOT / "plugin.yaml").read_text().splitlines():
         if line.startswith("version:"):
             return line.split(":", 1)[1].strip()

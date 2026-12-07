@@ -1,11 +1,11 @@
-# Izmir docs
+# Sealish docs
 
 | Document | What it covers |
 |---|---|
 | [Setup](chapters/setup.md) | All commands; setup by connection (Tailscale, Cloudflare Tunnel, same network); pairing; removal |
 | [Optional dependencies](chapters/optional-dependencies.md) | Tailscale and ntfy: why each, what it sees, what happens without it |
-| [Tailscale](chapters/tailscale.md) | Reaching Izmir from anywhere through Tailscale: the steps |
-| [Push notifications through ntfy](chapters/notifications.md) | "You have messages" on the phone while the app is closed: the ntfy server, Izmir's settings, the phone |
+| [Tailscale](chapters/tailscale.md) | Reaching Sealish from anywhere through Tailscale: the steps |
+| [Push notifications through ntfy](chapters/notifications.md) | "You have messages" on the phone while the app is closed: the ntfy server, Sealish's settings, the phone |
 | [Encryption and pairing protocol](chapters/encryption-and-pairing-protocol.md) | Keys, encryption, pairing by QR, signed requests and responses, key rotation, devices, in P-256 mode and post-quantum mode; with diagrams |
 | [Revoke, rotate, relock](chapters/revoke-rotate-relock.md) | The three key and device operations on the Hermes machine: what each changes, which one when, how a relock runs |
 | [API](chapters/api.md) | The requests an app sends: endpoints, messages, sync, errors and limits |

@@ -1,8 +1,8 @@
 """The ntfy server as a child process of the gateway: found, configured, started, checked, restarted, stopped.
 
-Izmir does not install the ntfy program and never uses administrator rights: it starts the program the person
-installed, as the user that owns Hermes, with a configuration and data files in Izmir's own ``ntfy`` folder, listening
-on 127.0.0.1 only. Every problem ends in ``problem`` (shown by `hermes izmir status`) and a line in the gateway log;
+Sealish does not install the ntfy program and never uses administrator rights: it starts the program the person
+installed, as the user that owns Hermes, with a configuration and data files in Sealish's own ``ntfy`` folder, listening
+on 127.0.0.1 only. Every problem ends in ``problem`` (shown by `hermes sealish status`) and a line in the gateway log;
 nothing here raises into the gateway.
 """
 
@@ -22,7 +22,7 @@ from . import settings as cfg
 
 logger = logging.getLogger(__name__)
 
-CONFIG_FILE = "server.yml"  # ntfy's configuration, written by Izmir at every start
+CONFIG_FILE = "server.yml"  # ntfy's configuration, written by Sealish at every start
 PID_FILE = "ntfy.pid"  # the running ntfy's process id, to find one a crashed gateway left behind
 LOG_FILE = "ntfy.log"  # ntfy's own output (replaced at every start)
 START_S = 15.0  # ntfy has this long to answer its health check after a start
@@ -48,13 +48,13 @@ def find_program(configured: str = "") -> tuple[str, str]:
 
 
 def config_text(folder: Path, settings: cfg.Settings, upstream: bool) -> str:
-    """ntfy's configuration: this machine only, nobody without a rule, files in Izmir's folder."""
+    """ntfy's configuration: this machine only, nobody without a rule, files in Sealish's folder."""
     def quoted(value: object) -> str:
         """A YAML string (a JSON string is one)."""
         return json.dumps(str(value))
 
     lines = [
-        "# Written by Izmir at every start of the gateway; changes made here are lost.",
+        "# Written by Sealish at every start of the gateway; changes made here are lost.",
         f"base-url: {quoted(settings.app_url)}",
         f"listen-http: {quoted(f'127.0.0.1:{settings.port}')}",
         f"auth-file: {quoted(folder / 'user.db')}",
@@ -144,7 +144,7 @@ class NtfyServer:
 
     @property
     def url(self) -> str:
-        """The ntfy server as Izmir reaches it."""
+        """The ntfy server as Sealish reaches it."""
         return self.settings.url
 
     async def start(self, upstream: bool = False) -> bool:
@@ -167,11 +167,11 @@ class NtfyServer:
             await self._end_process()
             self.problem = problem
             cfg.write_state("problem", problem)
-            logger.error("[izmir] notifications are off: %s", problem)
+            logger.error("[sealish] notifications are off: %s", problem)
             return False
         self.problem, self.ready, self.upstream = "", True, upstream
         cfg.write_state("running", upstream=upstream)
-        logger.info("[izmir] ntfy runs on %s for notifications (experimental)%s", self.url,
+        logger.info("[sealish] ntfy runs on %s for notifications (experimental)%s", self.url,
                     ", with the wake-up for iPhones through ntfy.sh" if upstream else "")
         self._watch = asyncio.get_running_loop().create_task(self._watch_process(self._process))
         return True
@@ -186,7 +186,7 @@ class NtfyServer:
         if problem:
             return problem + ". " + cfg.INSTALL_HINT
         if await asyncio.to_thread(stop_leftover, self.folder):
-            logger.warning("[izmir] stopped an ntfy server that an earlier gateway left running")
+            logger.warning("[sealish] stopped an ntfy server that an earlier gateway left running")
         if not port_free(self.settings.port):
             return (f"port {self.settings.port} on this machine is in use by another program (ntfy's port; another "
                     f"one can be set in {self.folder / cfg.SETTINGS_FILE})")
@@ -200,7 +200,7 @@ class NtfyServer:
         (self.folder / PID_FILE).write_text(str(self._process.pid))
         if not await self._healthy():
             return "ntfy did not start: " + self._log_tail()
-        # The account and the two rules (repeating them changes nothing): Izmir writes its topics, anyone reads them.
+        # The account and the two rules (repeating them changes nothing): Sealish writes its topics, anyone reads them.
         password = cfg.secret()
         for env, args in (({"NTFY_PASSWORD": password}, ("user", "--config", str(config), "add", "--ignore-exists", cfg.ACCOUNT)),
                           ({"NTFY_PASSWORD": password}, ("user", "--config", str(config), "change-pass", cfg.ACCOUNT)),
@@ -225,7 +225,7 @@ class NtfyServer:
 
     async def _healthy(self) -> bool:
         """Wait until ntfy answers its health check; False when it stops or takes too long."""
-        import aiohttp  # comes with Hermes's [messaging] extra, like Izmir's own server
+        import aiohttp  # comes with Hermes's [messaging] extra, like Sealish's own server
         deadline = time.monotonic() + START_S
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=2)) as session:
             while time.monotonic() < deadline:
@@ -241,7 +241,7 @@ class NtfyServer:
         return False
 
     async def check_closed(self) -> str:
-        """Check that ntfy refuses a post without Izmir's account; returns "" or why the server cannot be used."""
+        """Check that ntfy refuses a post without Sealish's account; returns "" or why the server cannot be used."""
         import aiohttp
         try:
             async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=cfg.TIMEOUT_S)) as session:
@@ -249,8 +249,8 @@ class NtfyServer:
                                         allow_redirects=False) as response:
                     if response.status in (401, 403):
                         return ""
-                    return (f"the ntfy server accepts posts without Izmir's account (it answered {response.status}): "
-                            "anyone who reaches it could send notifications, so Izmir does not use it")
+                    return (f"the ntfy server accepts posts without Sealish's account (it answered {response.status}): "
+                            "anyone who reaches it could send notifications, so Sealish does not use it")
         except Exception as exc:
             return f"the ntfy server did not answer the access check ({type(exc).__name__})"
 
@@ -263,7 +263,7 @@ class NtfyServer:
         return " | ".join(lines)[-400:] or "it wrote nothing"
 
     async def _watch_process(self, process: Optional[asyncio.subprocess.Process]) -> None:
-        """Wait for ntfy to end; start it again unless Izmir stopped it or it keeps stopping."""
+        """Wait for ntfy to end; start it again unless Sealish stopped it or it keeps stopping."""
         if process is None:
             return
         await process.wait()
@@ -278,9 +278,9 @@ class NtfyServer:
             if len(self._restarts) > RESTARTS[0]:
                 self.problem = f"ntfy stopped {len(self._restarts)} times in a short time and was not started again"
                 cfg.write_state("problem", self.problem)
-                logger.error("[izmir] notifications are off: %s (%s)", self.problem, self._log_tail())
+                logger.error("[sealish] notifications are off: %s (%s)", self.problem, self._log_tail())
                 return
-            logger.warning("[izmir] ntfy stopped by itself (%s); starting it again", self._log_tail())
+            logger.warning("[sealish] ntfy stopped by itself (%s); starting it again", self._log_tail())
             await asyncio.sleep(0.5)
             self._watch = None
             await self._start(self.upstream)
@@ -292,7 +292,7 @@ class NtfyServer:
         async with self._lock:
             if wanted == self.upstream or not self.ready or self._stopping:
                 return
-            logger.info("[izmir] restarting ntfy %s the wake-up for iPhones", "with" if wanted else "without")
+            logger.info("[sealish] restarting ntfy %s the wake-up for iPhones", "with" if wanted else "without")
             await self._end_process()
             await self._start(wanted)
 
@@ -324,5 +324,5 @@ class NtfyServer:
             async with self._lock:
                 await self._end_process()
         except Exception as exc:
-            logger.warning("[izmir] ntfy did not stop cleanly: %s", exc)
+            logger.warning("[sealish] ntfy did not stop cleanly: %s", exc)
         cfg.write_state("stopped")

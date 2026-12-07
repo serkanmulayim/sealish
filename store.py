@@ -1,8 +1,8 @@
-"""Izmir's local store: devices, pairing codes, keys, conversations, messages and the sync event log (SQLite).
+"""Sealish's local store: devices, pairing codes, keys, conversations, messages and the sync event log (SQLite).
 
-Two kinds of database, both opened by the gateway and the ``hermes izmir`` CLI (WAL mode lets them share):
-the deployment database ``<main HERMES_HOME>/plugin-data/izmir/deployment.db`` (devices, pairing codes, KEKs)
-and one per profile, ``<HERMES_HOME>/plugin-data/izmir/chats.db`` (conversations, messages, files, events).
+Two kinds of database, both opened by the gateway and the ``hermes sealish`` CLI (WAL mode lets them share):
+the deployment database ``<main HERMES_HOME>/plugin-data/sealish/deployment.db`` (devices, pairing codes, KEKs)
+and one per profile, ``<HERMES_HOME>/plugin-data/sealish/chats.db`` (conversations, messages, files, events).
 Message bodies, titles and files are stored encrypted, exactly as apps receive them.
 """
 
@@ -113,9 +113,9 @@ def normalize_code(code: str) -> str:
 
 
 def data_dir() -> Path:
-    """This profile's Izmir folder (created on first use): its conversations, messages and files."""
+    """This profile's Sealish folder (created on first use): its conversations, messages and files."""
     from hermes_constants import get_hermes_home, mkdir_under_hermes_home
-    return mkdir_under_hermes_home(get_hermes_home() / "plugin-data" / "izmir")
+    return mkdir_under_hermes_home(get_hermes_home() / "plugin-data" / "sealish")
 
 
 def _root_home(home: Path) -> Path:
@@ -131,18 +131,18 @@ def profile_id() -> str:
 
 
 def deployment_dir() -> Path:
-    """The deployment-wide Izmir folder (paired devices, pairing codes), shared by all profiles."""
+    """The deployment-wide Sealish folder (paired devices, pairing codes), shared by all profiles."""
     from hermes_constants import get_hermes_home
-    path = _root_home(get_hermes_home()) / "plugin-data" / "izmir"
+    path = _root_home(get_hermes_home()) / "plugin-data" / "sealish"
     path.mkdir(parents=True, exist_ok=True)
     path.chmod(0o700)
     return path
 
 
-HOME_ENV = "IZMIR_HOME_CHANNEL"  # per profile .env: the home chat's id (Hermes reads it for cron and `hermes send`)
-HOME_NAME_ENV = "IZMIR_HOME_CHANNEL_NAME"  # per profile .env: the home chat's title when it is created
-DEFAULT_HOME_NAME = "Hermes updates"  # title when IZMIR_HOME_CHANNEL_NAME is not set
-VOICE_ENV = "IZMIR_VOICE"  # per profile .env: "true" lets apps offer voice messages
+HOME_ENV = "SEALISH_HOME_CHANNEL"  # per profile .env: the home chat's id (Hermes reads it for cron and `hermes send`)
+HOME_NAME_ENV = "SEALISH_HOME_CHANNEL_NAME"  # per profile .env: the home chat's title when it is created
+DEFAULT_HOME_NAME = "Hermes updates"  # title when SEALISH_HOME_CHANNEL_NAME is not set
+VOICE_ENV = "SEALISH_VOICE"  # per profile .env: "true" lets apps offer voice messages
 DEPLOYMENT_DB = "deployment.db"  # devices, pairing codes and KEKs
 CHATS_DB = "chats.db"  # one profile's conversations
 
@@ -173,7 +173,8 @@ def profile_databases() -> list[Path]:
     from hermes_constants import get_hermes_home
     root = _root_home(get_hermes_home())
     homes = [root] + sorted(p for p in (root / "profiles").glob("*") if p.is_dir())
-    return [h / "plugin-data" / "izmir" / CHATS_DB for h in homes if (h / "plugin-data" / "izmir" / CHATS_DB).exists()]
+    found = [h / "plugin-data" / "sealish" / CHATS_DB for h in homes]
+    return [db for db in found if db.exists()]
 
 
 class KeyUse:
@@ -260,7 +261,7 @@ def save_shared_config(host: str, port: int, app_address: Optional[str] = None,
                        tls_proxy: Optional[bool] = None, allow_ecc_only_phones: Optional[bool] = None) -> None:
     """Write the deployment-wide settings (used by every profile); ``app_address``, ``tls_proxy`` or
     ``allow_ecc_only_phones`` None keeps the saved value. ``tls_proxy``: HTTPS ends at a proxy (e.g. Cloudflare Tunnel) that forwards to
-    Izmir. ``allow_ecc_only_phones``: phones that pair with P-256 only are allowed."""
+    Sealish. ``allow_ecc_only_phones``: phones that pair with P-256 only are allowed."""
     path = deployment_dir() / "config.json"
     saved = load_shared_config() or {}
     if app_address is None:
@@ -302,7 +303,7 @@ def save_passphrase(passphrase: Optional[str]) -> None:
 
 
 class Store:
-    """Thread-safe access to one profile's Izmir database."""
+    """Thread-safe access to one profile's Sealish database."""
 
     def __init__(self, path: Path, keyring: Optional["crypto.Keyring"] = None, deployment: bool = False) -> None:
         self.path = path  # database file
@@ -458,7 +459,7 @@ class Store:
 
     def revoke_devices(self, device_ids: list[str]) -> int:
         """Revoke the devices with exactly these ids; returns how many were revoked. Only the entries stop
-        working: no key changes (a new KEK is a separate decision, `hermes izmir rotate-keys`). A revoked device's
+        working: no key changes (a new KEK is a separate decision, `hermes sealish rotate-keys`). A revoked device's
         notification topic is forgotten: nothing is posted to it any more."""
         count = 0
         with self._lock:
@@ -750,7 +751,7 @@ class Store:
 
     def messages_page(self, conversation_id: str, before: str = "",
                       limit: int = 50) -> Optional[tuple[list[dict[str, Any]], bool]]:
-        """One conversation's messages, newest first, in the order Izmir stored them: (page, more), or None
+        """One conversation's messages, newest first, in the order Sealish stored them: (page, more), or None
         when the conversation does not exist. ``before`` = the oldest message id the app already has."""
         if self._db.execute("SELECT 1 FROM conversations WHERE id = ?", (conversation_id,)).fetchone() is None:
             return None

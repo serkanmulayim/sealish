@@ -1,15 +1,15 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "Izmir API",
+    "title": "Sealish API",
     "version": "0.1.0",
-    "description": "Chat API an app speaks to Izmir. Keys, encryption, pairing and signing: docs/chapters/encryption-and-pairing-protocol.md."
+    "description": "Chat API an app speaks to Sealish. Keys, encryption, pairing and signing: docs/chapters/encryption-and-pairing-protocol.md."
   },
   "paths": {
     "/v1/health": {
       "get": {
         "operationId": "health",
-        "summary": "Izmir's version and the protocols it serves",
+        "summary": "Sealish's version and the protocols it serves",
         "parameters": [
           {
             "$ref": "#/components/parameters/Token"
@@ -52,7 +52,7 @@
     "/v1/pair": {
       "post": {
         "operationId": "pair",
-        "summary": "Pairing handshake (sealed boxes; see the encryption and pairing protocol). The request box carries the app's capability list; 403 codes: bad_code, bad_passphrase, pq_expected (a capable phone sent a P-256 request), pq_unavailable (this Izmir's Python lacks the algorithms), pq_required (this Izmir refuses ECC-only phones; the message is a sentence for the user)",
+        "summary": "Pairing handshake (sealed boxes; see the encryption and pairing protocol). The request box carries the app's capability list; 403 codes: bad_code, bad_passphrase, pq_expected (a capable phone sent a P-256 request), pq_unavailable (this Sealish's Python lacks the algorithms), pq_required (this Sealish refuses ECC-only phones; the message is a sentence for the user)",
         "parameters": [
           {
             "$ref": "#/components/parameters/Protocol"
@@ -128,7 +128,7 @@
     "/v1/pq-keys": {
       "get": {
         "operationId": "pq_keys",
-        "summary": "Izmir's post-quantum public keys (the app checks them against the fingerprint in the QR); 404 when this Izmir's Python lacks the algorithms",
+        "summary": "Sealish's post-quantum public keys (the app checks them against the fingerprint in the QR); 404 when this Sealish's Python lacks the algorithms",
         "parameters": [
           {
             "$ref": "#/components/parameters/Protocol"
@@ -226,17 +226,17 @@
               }
             },
             "headers": {
-              "X-Izmir-Signature": {
+              "X-SSMP-Signature": {
                 "schema": {
                   "type": "string"
                 },
-                "description": "ECDSA by Izmir's pairing key over izmir/v1|resp|request nonce|status|body hash (to a post-quantum device: over izmir/v2|resp|…, with a SHA-384 body hash)"
+                "description": "ECDSA by Sealish's pairing key over ssmp/v1|resp|request nonce|status|body hash (to a post-quantum device: over ssmp/v2|resp|…, with a SHA-384 body hash)"
               },
-              "X-Izmir-Signature-PQ": {
+              "X-SSMP-Signature-PQ": {
                 "schema": {
                   "type": "string"
                 },
-                "description": "To a post-quantum device only: ML-DSA-87 by Izmir's ML-DSA key over the same izmir/v2|resp|… string"
+                "description": "To a post-quantum device only: ML-DSA-87 by Sealish's ML-DSA key over the same ssmp/v2|resp|… string"
               }
             }
           },
@@ -263,7 +263,7 @@
         },
         "security": [
           {
-            "izmirSignature": []
+            "ssmpSignature": []
           }
         ]
       }
@@ -303,17 +303,17 @@
               }
             },
             "headers": {
-              "X-Izmir-Signature": {
+              "X-SSMP-Signature": {
                 "schema": {
                   "type": "string"
                 },
-                "description": "ECDSA by Izmir's pairing key over izmir/v1|resp|request nonce|status|body hash (to a post-quantum device: over izmir/v2|resp|…, with a SHA-384 body hash)"
+                "description": "ECDSA by Sealish's pairing key over ssmp/v1|resp|request nonce|status|body hash (to a post-quantum device: over ssmp/v2|resp|…, with a SHA-384 body hash)"
               },
-              "X-Izmir-Signature-PQ": {
+              "X-SSMP-Signature-PQ": {
                 "schema": {
                   "type": "string"
                 },
-                "description": "To a post-quantum device only: ML-DSA-87 by Izmir's ML-DSA key over the same izmir/v2|resp|… string"
+                "description": "To a post-quantum device only: ML-DSA-87 by Sealish's ML-DSA key over the same ssmp/v2|resp|… string"
               }
             }
           },
@@ -370,13 +370,13 @@
         },
         "security": [
           {
-            "izmirSignature": []
+            "ssmpSignature": []
           }
         ]
       },
       "delete": {
         "operationId": "notifications_off",
-        "summary": "This phone turns its notifications off: Izmir forgets its topic and posts nothing to it any more",
+        "summary": "This phone turns its notifications off: Sealish forgets its topic and posts nothing to it any more",
         "parameters": [
           {
             "$ref": "#/components/parameters/Protocol"
@@ -408,17 +408,17 @@
               }
             },
             "headers": {
-              "X-Izmir-Signature": {
+              "X-SSMP-Signature": {
                 "schema": {
                   "type": "string"
                 },
-                "description": "ECDSA by Izmir's pairing key over izmir/v1|resp|request nonce|status|body hash (to a post-quantum device: over izmir/v2|resp|…, with a SHA-384 body hash)"
+                "description": "ECDSA by Sealish's pairing key over ssmp/v1|resp|request nonce|status|body hash (to a post-quantum device: over ssmp/v2|resp|…, with a SHA-384 body hash)"
               },
-              "X-Izmir-Signature-PQ": {
+              "X-SSMP-Signature-PQ": {
                 "schema": {
                   "type": "string"
                 },
-                "description": "To a post-quantum device only: ML-DSA-87 by Izmir's ML-DSA key over the same izmir/v2|resp|… string"
+                "description": "To a post-quantum device only: ML-DSA-87 by Sealish's ML-DSA key over the same ssmp/v2|resp|… string"
               }
             }
           },
@@ -445,7 +445,7 @@
         },
         "security": [
           {
-            "izmirSignature": []
+            "ssmpSignature": []
           }
         ]
       }
@@ -485,17 +485,17 @@
               }
             },
             "headers": {
-              "X-Izmir-Signature": {
+              "X-SSMP-Signature": {
                 "schema": {
                   "type": "string"
                 },
-                "description": "ECDSA by Izmir's pairing key over izmir/v1|resp|request nonce|status|body hash (to a post-quantum device: over izmir/v2|resp|…, with a SHA-384 body hash)"
+                "description": "ECDSA by Sealish's pairing key over ssmp/v1|resp|request nonce|status|body hash (to a post-quantum device: over ssmp/v2|resp|…, with a SHA-384 body hash)"
               },
-              "X-Izmir-Signature-PQ": {
+              "X-SSMP-Signature-PQ": {
                 "schema": {
                   "type": "string"
                 },
-                "description": "To a post-quantum device only: ML-DSA-87 by Izmir's ML-DSA key over the same izmir/v2|resp|… string"
+                "description": "To a post-quantum device only: ML-DSA-87 by Sealish's ML-DSA key over the same ssmp/v2|resp|… string"
               }
             }
           },
@@ -542,7 +542,7 @@
         },
         "security": [
           {
-            "izmirSignature": []
+            "ssmpSignature": []
           }
         ]
       }
@@ -582,17 +582,17 @@
               }
             },
             "headers": {
-              "X-Izmir-Signature": {
+              "X-SSMP-Signature": {
                 "schema": {
                   "type": "string"
                 },
-                "description": "ECDSA by Izmir's pairing key over izmir/v1|resp|request nonce|status|body hash (to a post-quantum device: over izmir/v2|resp|…, with a SHA-384 body hash)"
+                "description": "ECDSA by Sealish's pairing key over ssmp/v1|resp|request nonce|status|body hash (to a post-quantum device: over ssmp/v2|resp|…, with a SHA-384 body hash)"
               },
-              "X-Izmir-Signature-PQ": {
+              "X-SSMP-Signature-PQ": {
                 "schema": {
                   "type": "string"
                 },
-                "description": "To a post-quantum device only: ML-DSA-87 by Izmir's ML-DSA key over the same izmir/v2|resp|… string"
+                "description": "To a post-quantum device only: ML-DSA-87 by Sealish's ML-DSA key over the same ssmp/v2|resp|… string"
               }
             }
           },
@@ -619,7 +619,7 @@
         },
         "security": [
           {
-            "izmirSignature": []
+            "ssmpSignature": []
           }
         ]
       }
@@ -627,7 +627,7 @@
     "/v1/keys": {
       "get": {
         "operationId": "keys",
-        "summary": "Every KEK Izmir hands out (older ones are deleted by a relock), locked to this device's agreement key",
+        "summary": "Every KEK Sealish hands out (older ones are deleted by a relock), locked to this device's agreement key",
         "parameters": [
           {
             "$ref": "#/components/parameters/Protocol"
@@ -659,17 +659,17 @@
               }
             },
             "headers": {
-              "X-Izmir-Signature": {
+              "X-SSMP-Signature": {
                 "schema": {
                   "type": "string"
                 },
-                "description": "ECDSA by Izmir's pairing key over izmir/v1|resp|request nonce|status|body hash (to a post-quantum device: over izmir/v2|resp|…, with a SHA-384 body hash)"
+                "description": "ECDSA by Sealish's pairing key over ssmp/v1|resp|request nonce|status|body hash (to a post-quantum device: over ssmp/v2|resp|…, with a SHA-384 body hash)"
               },
-              "X-Izmir-Signature-PQ": {
+              "X-SSMP-Signature-PQ": {
                 "schema": {
                   "type": "string"
                 },
-                "description": "To a post-quantum device only: ML-DSA-87 by Izmir's ML-DSA key over the same izmir/v2|resp|… string"
+                "description": "To a post-quantum device only: ML-DSA-87 by Sealish's ML-DSA key over the same ssmp/v2|resp|… string"
               }
             }
           },
@@ -696,7 +696,7 @@
         },
         "security": [
           {
-            "izmirSignature": []
+            "ssmpSignature": []
           }
         ]
       }
@@ -739,17 +739,17 @@
               }
             },
             "headers": {
-              "X-Izmir-Signature": {
+              "X-SSMP-Signature": {
                 "schema": {
                   "type": "string"
                 },
-                "description": "ECDSA by Izmir's pairing key over izmir/v1|resp|request nonce|status|body hash (to a post-quantum device: over izmir/v2|resp|…, with a SHA-384 body hash)"
+                "description": "ECDSA by Sealish's pairing key over ssmp/v1|resp|request nonce|status|body hash (to a post-quantum device: over ssmp/v2|resp|…, with a SHA-384 body hash)"
               },
-              "X-Izmir-Signature-PQ": {
+              "X-SSMP-Signature-PQ": {
                 "schema": {
                   "type": "string"
                 },
-                "description": "To a post-quantum device only: ML-DSA-87 by Izmir's ML-DSA key over the same izmir/v2|resp|… string"
+                "description": "To a post-quantum device only: ML-DSA-87 by Sealish's ML-DSA key over the same ssmp/v2|resp|… string"
               }
             }
           },
@@ -806,7 +806,7 @@
         },
         "security": [
           {
-            "izmirSignature": []
+            "ssmpSignature": []
           }
         ]
       },
@@ -847,17 +847,17 @@
               }
             },
             "headers": {
-              "X-Izmir-Signature": {
+              "X-SSMP-Signature": {
                 "schema": {
                   "type": "string"
                 },
-                "description": "ECDSA by Izmir's pairing key over izmir/v1|resp|request nonce|status|body hash (to a post-quantum device: over izmir/v2|resp|…, with a SHA-384 body hash)"
+                "description": "ECDSA by Sealish's pairing key over ssmp/v1|resp|request nonce|status|body hash (to a post-quantum device: over ssmp/v2|resp|…, with a SHA-384 body hash)"
               },
-              "X-Izmir-Signature-PQ": {
+              "X-SSMP-Signature-PQ": {
                 "schema": {
                   "type": "string"
                 },
-                "description": "To a post-quantum device only: ML-DSA-87 by Izmir's ML-DSA key over the same izmir/v2|resp|… string"
+                "description": "To a post-quantum device only: ML-DSA-87 by Sealish's ML-DSA key over the same ssmp/v2|resp|… string"
               }
             }
           },
@@ -904,7 +904,7 @@
         },
         "security": [
           {
-            "izmirSignature": []
+            "ssmpSignature": []
           }
         ]
       }
@@ -947,17 +947,17 @@
               }
             },
             "headers": {
-              "X-Izmir-Signature": {
+              "X-SSMP-Signature": {
                 "schema": {
                   "type": "string"
                 },
-                "description": "ECDSA by Izmir's pairing key over izmir/v1|resp|request nonce|status|body hash (to a post-quantum device: over izmir/v2|resp|…, with a SHA-384 body hash)"
+                "description": "ECDSA by Sealish's pairing key over ssmp/v1|resp|request nonce|status|body hash (to a post-quantum device: over ssmp/v2|resp|…, with a SHA-384 body hash)"
               },
-              "X-Izmir-Signature-PQ": {
+              "X-SSMP-Signature-PQ": {
                 "schema": {
                   "type": "string"
                 },
-                "description": "To a post-quantum device only: ML-DSA-87 by Izmir's ML-DSA key over the same izmir/v2|resp|… string"
+                "description": "To a post-quantum device only: ML-DSA-87 by Sealish's ML-DSA key over the same ssmp/v2|resp|… string"
               }
             }
           },
@@ -994,7 +994,7 @@
         },
         "security": [
           {
-            "izmirSignature": []
+            "ssmpSignature": []
           }
         ]
       }
@@ -1043,17 +1043,17 @@
               }
             },
             "headers": {
-              "X-Izmir-Signature": {
+              "X-SSMP-Signature": {
                 "schema": {
                   "type": "string"
                 },
-                "description": "ECDSA by Izmir's pairing key over izmir/v1|resp|request nonce|status|body hash (to a post-quantum device: over izmir/v2|resp|…, with a SHA-384 body hash)"
+                "description": "ECDSA by Sealish's pairing key over ssmp/v1|resp|request nonce|status|body hash (to a post-quantum device: over ssmp/v2|resp|…, with a SHA-384 body hash)"
               },
-              "X-Izmir-Signature-PQ": {
+              "X-SSMP-Signature-PQ": {
                 "schema": {
                   "type": "string"
                 },
-                "description": "To a post-quantum device only: ML-DSA-87 by Izmir's ML-DSA key over the same izmir/v2|resp|… string"
+                "description": "To a post-quantum device only: ML-DSA-87 by Sealish's ML-DSA key over the same ssmp/v2|resp|… string"
               }
             }
           },
@@ -1100,7 +1100,7 @@
         },
         "security": [
           {
-            "izmirSignature": []
+            "ssmpSignature": []
           }
         ]
       }
@@ -1152,17 +1152,17 @@
               }
             },
             "headers": {
-              "X-Izmir-Signature": {
+              "X-SSMP-Signature": {
                 "schema": {
                   "type": "string"
                 },
-                "description": "ECDSA by Izmir's pairing key over izmir/v1|resp|request nonce|status|body hash (to a post-quantum device: over izmir/v2|resp|…, with a SHA-384 body hash)"
+                "description": "ECDSA by Sealish's pairing key over ssmp/v1|resp|request nonce|status|body hash (to a post-quantum device: over ssmp/v2|resp|…, with a SHA-384 body hash)"
               },
-              "X-Izmir-Signature-PQ": {
+              "X-SSMP-Signature-PQ": {
                 "schema": {
                   "type": "string"
                 },
-                "description": "To a post-quantum device only: ML-DSA-87 by Izmir's ML-DSA key over the same izmir/v2|resp|… string"
+                "description": "To a post-quantum device only: ML-DSA-87 by Sealish's ML-DSA key over the same ssmp/v2|resp|… string"
               }
             }
           },
@@ -1209,7 +1209,7 @@
         },
         "security": [
           {
-            "izmirSignature": []
+            "ssmpSignature": []
           }
         ]
       }
@@ -1255,17 +1255,17 @@
               }
             },
             "headers": {
-              "X-Izmir-Signature": {
+              "X-SSMP-Signature": {
                 "schema": {
                   "type": "string"
                 },
-                "description": "ECDSA by Izmir's pairing key over izmir/v1|resp|request nonce|status|body hash (to a post-quantum device: over izmir/v2|resp|…, with a SHA-384 body hash)"
+                "description": "ECDSA by Sealish's pairing key over ssmp/v1|resp|request nonce|status|body hash (to a post-quantum device: over ssmp/v2|resp|…, with a SHA-384 body hash)"
               },
-              "X-Izmir-Signature-PQ": {
+              "X-SSMP-Signature-PQ": {
                 "schema": {
                   "type": "string"
                 },
-                "description": "To a post-quantum device only: ML-DSA-87 by Izmir's ML-DSA key over the same izmir/v2|resp|… string"
+                "description": "To a post-quantum device only: ML-DSA-87 by Sealish's ML-DSA key over the same ssmp/v2|resp|… string"
               }
             }
           },
@@ -1302,7 +1302,7 @@
         },
         "security": [
           {
-            "izmirSignature": []
+            "ssmpSignature": []
           }
         ]
       },
@@ -1346,17 +1346,17 @@
               }
             },
             "headers": {
-              "X-Izmir-Signature": {
+              "X-SSMP-Signature": {
                 "schema": {
                   "type": "string"
                 },
-                "description": "ECDSA by Izmir's pairing key over izmir/v1|resp|request nonce|status|body hash (to a post-quantum device: over izmir/v2|resp|…, with a SHA-384 body hash)"
+                "description": "ECDSA by Sealish's pairing key over ssmp/v1|resp|request nonce|status|body hash (to a post-quantum device: over ssmp/v2|resp|…, with a SHA-384 body hash)"
               },
-              "X-Izmir-Signature-PQ": {
+              "X-SSMP-Signature-PQ": {
                 "schema": {
                   "type": "string"
                 },
-                "description": "To a post-quantum device only: ML-DSA-87 by Izmir's ML-DSA key over the same izmir/v2|resp|… string"
+                "description": "To a post-quantum device only: ML-DSA-87 by Sealish's ML-DSA key over the same ssmp/v2|resp|… string"
               }
             }
           },
@@ -1433,7 +1433,7 @@
         },
         "security": [
           {
-            "izmirSignature": []
+            "ssmpSignature": []
           }
         ]
       }
@@ -1476,17 +1476,17 @@
               }
             },
             "headers": {
-              "X-Izmir-Signature": {
+              "X-SSMP-Signature": {
                 "schema": {
                   "type": "string"
                 },
-                "description": "ECDSA by Izmir's pairing key over izmir/v1|resp|request nonce|status|body hash (to a post-quantum device: over izmir/v2|resp|…, with a SHA-384 body hash)"
+                "description": "ECDSA by Sealish's pairing key over ssmp/v1|resp|request nonce|status|body hash (to a post-quantum device: over ssmp/v2|resp|…, with a SHA-384 body hash)"
               },
-              "X-Izmir-Signature-PQ": {
+              "X-SSMP-Signature-PQ": {
                 "schema": {
                   "type": "string"
                 },
-                "description": "To a post-quantum device only: ML-DSA-87 by Izmir's ML-DSA key over the same izmir/v2|resp|… string"
+                "description": "To a post-quantum device only: ML-DSA-87 by Sealish's ML-DSA key over the same ssmp/v2|resp|… string"
               }
             }
           },
@@ -1573,7 +1573,7 @@
         },
         "security": [
           {
-            "izmirSignature": []
+            "ssmpSignature": []
           }
         ]
       }
@@ -1622,17 +1622,17 @@
               }
             },
             "headers": {
-              "X-Izmir-Signature": {
+              "X-SSMP-Signature": {
                 "schema": {
                   "type": "string"
                 },
-                "description": "ECDSA by Izmir's pairing key over izmir/v1|resp|request nonce|status|body hash (to a post-quantum device: over izmir/v2|resp|…, with a SHA-384 body hash)"
+                "description": "ECDSA by Sealish's pairing key over ssmp/v1|resp|request nonce|status|body hash (to a post-quantum device: over ssmp/v2|resp|…, with a SHA-384 body hash)"
               },
-              "X-Izmir-Signature-PQ": {
+              "X-SSMP-Signature-PQ": {
                 "schema": {
                   "type": "string"
                 },
-                "description": "To a post-quantum device only: ML-DSA-87 by Izmir's ML-DSA key over the same izmir/v2|resp|… string"
+                "description": "To a post-quantum device only: ML-DSA-87 by Sealish's ML-DSA key over the same ssmp/v2|resp|… string"
               }
             }
           },
@@ -1679,7 +1679,7 @@
         },
         "security": [
           {
-            "izmirSignature": []
+            "ssmpSignature": []
           }
         ]
       }
@@ -1726,17 +1726,17 @@
               }
             },
             "headers": {
-              "X-Izmir-Signature": {
+              "X-SSMP-Signature": {
                 "schema": {
                   "type": "string"
                 },
-                "description": "ECDSA by Izmir's pairing key over izmir/v1|resp|request nonce|status|body hash (to a post-quantum device: over izmir/v2|resp|…, with a SHA-384 body hash)"
+                "description": "ECDSA by Sealish's pairing key over ssmp/v1|resp|request nonce|status|body hash (to a post-quantum device: over ssmp/v2|resp|…, with a SHA-384 body hash)"
               },
-              "X-Izmir-Signature-PQ": {
+              "X-SSMP-Signature-PQ": {
                 "schema": {
                   "type": "string"
                 },
-                "description": "To a post-quantum device only: ML-DSA-87 by Izmir's ML-DSA key over the same izmir/v2|resp|… string"
+                "description": "To a post-quantum device only: ML-DSA-87 by Sealish's ML-DSA key over the same ssmp/v2|resp|… string"
               }
             }
           },
@@ -1773,7 +1773,7 @@
         },
         "security": [
           {
-            "izmirSignature": []
+            "ssmpSignature": []
           }
         ]
       }
@@ -1822,17 +1822,17 @@
               }
             },
             "headers": {
-              "X-Izmir-Signature": {
+              "X-SSMP-Signature": {
                 "schema": {
                   "type": "string"
                 },
-                "description": "ECDSA by Izmir's pairing key over izmir/v1|resp|request nonce|status|body hash (to a post-quantum device: over izmir/v2|resp|…, with a SHA-384 body hash)"
+                "description": "ECDSA by Sealish's pairing key over ssmp/v1|resp|request nonce|status|body hash (to a post-quantum device: over ssmp/v2|resp|…, with a SHA-384 body hash)"
               },
-              "X-Izmir-Signature-PQ": {
+              "X-SSMP-Signature-PQ": {
                 "schema": {
                   "type": "string"
                 },
-                "description": "To a post-quantum device only: ML-DSA-87 by Izmir's ML-DSA key over the same izmir/v2|resp|… string"
+                "description": "To a post-quantum device only: ML-DSA-87 by Sealish's ML-DSA key over the same ssmp/v2|resp|… string"
               }
             }
           },
@@ -1930,7 +1930,7 @@
         },
         "security": [
           {
-            "izmirSignature": []
+            "ssmpSignature": []
           }
         ]
       }
@@ -1976,17 +1976,17 @@
               }
             },
             "headers": {
-              "X-Izmir-Signature": {
+              "X-SSMP-Signature": {
                 "schema": {
                   "type": "string"
                 },
-                "description": "ECDSA by Izmir's pairing key over izmir/v1|resp|request nonce|status|body hash (to a post-quantum device: over izmir/v2|resp|…, with a SHA-384 body hash)"
+                "description": "ECDSA by Sealish's pairing key over ssmp/v1|resp|request nonce|status|body hash (to a post-quantum device: over ssmp/v2|resp|…, with a SHA-384 body hash)"
               },
-              "X-Izmir-Signature-PQ": {
+              "X-SSMP-Signature-PQ": {
                 "schema": {
                   "type": "string"
                 },
-                "description": "To a post-quantum device only: ML-DSA-87 by Izmir's ML-DSA key over the same izmir/v2|resp|… string"
+                "description": "To a post-quantum device only: ML-DSA-87 by Sealish's ML-DSA key over the same ssmp/v2|resp|… string"
               }
             }
           },
@@ -2063,7 +2063,7 @@
         },
         "security": [
           {
-            "izmirSignature": []
+            "ssmpSignature": []
           }
         ]
       }
@@ -2106,7 +2106,7 @@
         "type": "object",
         "properties": {
           "server": {
-            "const": "izmir"
+            "const": "ssmp"
           },
           "version": {
             "type": "string"
@@ -2135,7 +2135,7 @@
           },
           "post_quantum": {
             "type": "boolean",
-            "description": "this Izmir pairs phones that support it in post-quantum mode (false: its Python lacks the algorithms)"
+            "description": "this Sealish pairs phones that support it in post-quantum mode (false: its Python lacks the algorithms)"
           }
         },
         "required": [
@@ -2161,7 +2161,7 @@
             "properties": {
               "ct": {
                 "type": "string",
-                "description": "ML-KEM-1024 ciphertext: in the request for Izmir's ML-KEM key, in the answer for the app's one-time ML-KEM key"
+                "description": "ML-KEM-1024 ciphertext: in the request for Sealish's ML-KEM key, in the answer for the app's one-time ML-KEM key"
               },
               "epk": {
                 "type": "string",
@@ -2183,11 +2183,11 @@
         "properties": {
           "kem": {
             "type": "string",
-            "description": "Izmir's ML-KEM-1024 public key (1568 bytes)"
+            "description": "Sealish's ML-KEM-1024 public key (1568 bytes)"
           },
           "dsa": {
             "type": "string",
-            "description": "Izmir's ML-DSA-87 public key (2592 bytes)"
+            "description": "Sealish's ML-DSA-87 public key (2592 bytes)"
           }
         },
         "required": [
@@ -2204,7 +2204,7 @@
           },
           "epk": {
             "type": "string",
-            "description": "Izmir's one-time public key for this delivery"
+            "description": "Sealish's one-time public key for this delivery"
           },
           "pq": {
             "type": "object",
@@ -2271,7 +2271,7 @@
           },
           "topic": {
             "type": "string",
-            "description": "this phone's own topic: izmir- and random characters"
+            "description": "this phone's own topic: sealish- and random characters"
           }
         },
         "required": [
@@ -2284,11 +2284,11 @@
         "properties": {
           "client": {
             "type": "string",
-            "description": "the app's id in Izmir's fixed list of clients (e.g. purpie): selects the notification's title, text and tap link. Unknown or missing: a neutral notification"
+            "description": "the app's id in Sealish's fixed list of clients (e.g. purpie): selects the notification's title, text and tap link. Unknown or missing: a neutral notification"
           },
           "platform": {
             "type": "string",
-            "description": "android or ios; an iPhone makes Izmir turn on ntfy's wake-up through ntfy.sh"
+            "description": "android or ios; an iPhone makes Sealish turn on ntfy's wake-up through ntfy.sh"
           }
         },
         "required": [
@@ -2471,7 +2471,7 @@
               "metrics",
               "transcript"
             ],
-            "description": "transcript: the user's voice message as text, body {text}. The message is sent as a file (voice); when Hermes has transcribed it, a message event with the same id replaces it and the recording is deleted on Izmir"
+            "description": "transcript: the user's voice message as text, body {text}. The message is sent as a file (voice); when Hermes has transcribed it, a message event with the same id replaces it and the recording is deleted on Sealish"
           },
           "enc": {
             "$ref": "#/components/schemas/Envelope"
@@ -2620,7 +2620,7 @@
       "Deleted": {
         "type": "object",
         "properties": {
-          "hermes_session": {
+          "agent_session": {
             "enum": [
               "deleted",
               "pending"
@@ -2628,7 +2628,7 @@
           }
         },
         "required": [
-          "hermes_session"
+          "agent_session"
         ]
       },
       "Event": {
@@ -2674,7 +2674,7 @@
           },
           "boot": {
             "type": "string",
-            "description": "changes each time Izmir starts (a restart)"
+            "description": "changes each time Sealish starts (a restart)"
           },
           "kek": {
             "type": "string",
@@ -2726,7 +2726,7 @@
     },
     "parameters": {
       "Protocol": {
-        "name": "X-Izmir-Protocol",
+        "name": "X-SSMP-Protocol",
         "in": "header",
         "required": true,
         "schema": {
@@ -2735,7 +2735,7 @@
         "description": "The protocol version the app speaks"
       },
       "Device": {
-        "name": "X-Izmir-Device",
+        "name": "X-SSMP-Device",
         "in": "header",
         "required": true,
         "schema": {
@@ -2744,16 +2744,16 @@
         "description": "device_id from pairing"
       },
       "Time": {
-        "name": "X-Izmir-Time",
+        "name": "X-SSMP-Time",
         "in": "header",
         "required": true,
         "schema": {
           "type": "string"
         },
-        "description": "Unix time in seconds; within 5 minutes of Izmir's clock"
+        "description": "Unix time in seconds; within 5 minutes of Sealish's clock"
       },
       "Nonce": {
-        "name": "X-Izmir-Nonce",
+        "name": "X-SSMP-Nonce",
         "in": "header",
         "required": true,
         "schema": {
@@ -2762,31 +2762,31 @@
         "description": "16 random bytes, base64url, never reused"
       },
       "Signature": {
-        "name": "X-Izmir-Signature",
+        "name": "X-SSMP-Signature",
         "in": "header",
         "required": true,
         "schema": {
           "type": "string"
         },
-        "description": "ECDSA P-256/SHA-256 (DER, base64url) by the device's signing key over izmir/v1|req|METHOD|path?query|time|nonce|body hash (a post-quantum device: over izmir/v2|req|…, with a SHA-384 body hash)"
+        "description": "ECDSA P-256/SHA-256 (DER, base64url) by the device's signing key over ssmp/v1|req|METHOD|path?query|time|nonce|body hash (a post-quantum device: over ssmp/v2|req|…, with a SHA-384 body hash)"
       },
       "SignaturePq": {
-        "name": "X-Izmir-Signature-PQ",
+        "name": "X-SSMP-Signature-PQ",
         "in": "header",
         "required": false,
         "schema": {
           "type": "string"
         },
-        "description": "Post-quantum devices only, and required for them: ML-DSA-87 (base64url) by the device's ML-DSA key over the same izmir/v2|req|… string"
+        "description": "Post-quantum devices only, and required for them: ML-DSA-87 (base64url) by the device's ML-DSA key over the same ssmp/v2|req|… string"
       },
       "Token": {
-        "name": "X-Izmir-Token",
+        "name": "X-SSMP-Token",
         "in": "header",
         "required": false,
         "schema": {
           "type": "string"
         },
-        "description": "Only when Izmir has a pairing passphrase: base64url of HKDF(passphrase key, \"api-token\"). Without it, 403 passphrase_required. Health may instead be signed by a paired device, like the signed calls"
+        "description": "Only when Sealish has a pairing passphrase: base64url of HKDF(passphrase key, \"api-token\"). Without it, 403 passphrase_required. Health may instead be signed by a paired device, like the signed calls"
       },
       "profile": {
         "name": "profile",
@@ -2863,11 +2863,11 @@
       }
     },
     "securitySchemes": {
-      "izmirSignature": {
+      "ssmpSignature": {
         "type": "apiKey",
         "in": "header",
-        "name": "X-Izmir-Signature",
-        "description": "Not a secret key: an ECDSA signature per request, with X-Izmir-Device, X-Izmir-Time and X-Izmir-Nonce. See the encryption and pairing protocol."
+        "name": "X-SSMP-Signature",
+        "description": "Not a secret key: an ECDSA signature per request, with X-SSMP-Device, X-SSMP-Time and X-SSMP-Nonce. See the encryption and pairing protocol."
       }
     }
   }

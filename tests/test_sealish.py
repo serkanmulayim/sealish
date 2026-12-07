@@ -1,4 +1,4 @@
-"""Izmir end to end inside Hermes: the real plugin loader, adapter, HTTP server, store, CLI and metrics hooks.
+"""Sealish end to end inside Hermes: the real plugin loader, adapter, HTTP server, store, CLI and metrics hooks.
 
 Plays the app with the reference client (tests/app_client.py: pairing handshake and encryption) against the
 adapter's own server (port 0). The gateway's message handling is replaced by a recorder, so no model is called.
@@ -26,12 +26,12 @@ from app_client import App  # noqa: E402  (the tests folder is not a package)
 def _load_plugin(home: Path):
     """Install the plugin as a user platform plugin, enable it, and let Hermes load it."""
     (home / "plugins" / "platforms").mkdir(parents=True)
-    (home / "plugins" / "platforms" / "izmir").symlink_to(PLUGIN_DIR)
-    (home / "config.yaml").write_text("plugins:\n  enabled:\n    - izmir\n")
+    (home / "plugins" / "platforms" / "sealish").symlink_to(PLUGIN_DIR)
+    (home / "config.yaml").write_text("plugins:\n  enabled:\n    - sealish\n")
     from hermes_cli.plugins import discover_plugins, get_plugin_manager
     discover_plugins(force=True)
     from gateway.platform_registry import platform_registry
-    assert platform_registry.is_registered("izmir"), "plugin did not register its platform"
+    assert platform_registry.is_registered("sealish"), "plugin did not register its platform"
     return platform_registry, get_plugin_manager()
 
 
@@ -44,8 +44,8 @@ def _png() -> bytes:
 
 
 def _cli(manager, **args):
-    """Run `hermes izmir <cmd>` through the registered handler."""
-    manager._cli_commands["izmir"]["handler_fn"](type("Args", (), args)())
+    """Run `hermes sealish <cmd>` through the registered handler."""
+    manager._cli_commands["sealish"]["handler_fn"](type("Args", (), args)())
 
 
 async def _wait_for(predicate, timeout: float = 5.0) -> None:
@@ -58,16 +58,16 @@ async def _wait_for(predicate, timeout: float = 5.0) -> None:
 
 @pytest.fixture
 def env(monkeypatch, tmp_path):
-    """Hermes home with Izmir loaded and enabled (port 0 = any free port)."""
+    """Hermes home with Sealish loaded and enabled (port 0 = any free port)."""
     monkeypatch.setenv("HERMES_HOME", str(tmp_path / "home"))
     registry, manager = _load_plugin(tmp_path / "home")
     saved: dict = {}
     import hermes_cli.gateway_setup_wizard as wizard
     monkeypatch.setattr(wizard, "save_env_values", lambda **v: saved.update(v))
     # ECC-only phones are allowed here (refused by default): most tests pair the P-256 reference client.
-    _cli(manager, izmir_cmd="setup", port=None, host=None, name="Test Hermes", yes=False, app_address=None,
+    _cli(manager, sealish_cmd="setup", port=None, host=None, name="Test Hermes", yes=False, app_address=None,
          ecc_only_phones=True)
-    assert saved == {"IZMIR_ENABLED": "true", "IZMIR_ALLOWED_USERS": "owner", "IZMIR_NAME": "Test Hermes"}
+    assert saved == {"SEALISH_ENABLED": "true", "SEALISH_ALLOWED_USERS": "owner", "SEALISH_NAME": "Test Hermes"}
     for key, value in saved.items():  # what the profile's .env would hold after setup
         monkeypatch.setenv(key, value)
     # Adapters in these tests pass port 0 (any free port): 8790 may be in use on a dev machine.
@@ -77,7 +77,7 @@ def env(monkeypatch, tmp_path):
 def _adapter(registry, monkeypatch, received: list):
     """A real adapter on a free port whose gateway hand-off is recorded."""
     from gateway.config import PlatformConfig
-    adapter = registry.get("izmir").adapter_factory(PlatformConfig(enabled=True, extra={"port": "0"}))
+    adapter = registry.get("sealish").adapter_factory(PlatformConfig(enabled=True, extra={"port": "0"}))
 
     async def capture(event):
         """Stand-in for the gateway's message handling."""
@@ -88,9 +88,9 @@ def _adapter(registry, monkeypatch, received: list):
 
 
 def _pair_code(manager, capsys) -> str:
-    """Pairing text (QR content) printed by `hermes izmir pair`."""
-    _cli(manager, izmir_cmd="pair")
-    line = next(l for l in capsys.readouterr().out.splitlines() if l.strip().startswith("izmir1."))
+    """Pairing text (QR content) printed by `hermes sealish pair`."""
+    _cli(manager, sealish_cmd="pair")
+    line = next(l for l in capsys.readouterr().out.splitlines() if l.strip().startswith("ssmp1."))
     return line.strip()
 
 
@@ -153,7 +153,7 @@ def test_uploads_without_a_message_are_limited_and_deleted(env, monkeypatch, cap
 
 
 def test_revoke_names_exactly_one_device(env, monkeypatch, capsys):
-    """`hermes izmir revoke` revokes one device, named by at least 6 characters of its id: an empty or short
+    """`hermes sealish revoke` revokes one device, named by at least 6 characters of its id: an empty or short
     argument, a pattern character and an argument that fits two devices revoke nothing."""
     registry, manager, tmp_path = env
     adapter = _adapter(registry, monkeypatch, [])
@@ -168,7 +168,7 @@ def test_revoke_names_exactly_one_device(env, monkeypatch, capsys):
         def revoke(argument: str) -> str:
             """Run the command; returns what it printed."""
             capsys.readouterr()
-            _cli(manager, izmir_cmd="revoke", device_id=argument)
+            _cli(manager, sealish_cmd="revoke", device_id=argument)
             return capsys.readouterr().out
 
         for argument in ("", "a", "aaaaa", "%", "______", "%%%%%%", "a_aaaa"):
@@ -248,20 +248,20 @@ def test_wrong_passphrase_tokens_are_limited(env, monkeypatch, capsys):
         assert await adapter.connect()
         try:
             async with _client(adapter) as http:
-                statuses = [(await http.get("/v1/health", headers={"X-Izmir-Token": f"guess{i}"})).status_code
+                statuses = [(await http.get("/v1/health", headers={"X-SSMP-Token": f"guess{i}"})).status_code
                             for i in range(25)]
                 assert statuses == [403] * 10 + [429] * 15
-                limited = await http.get("/v1/pq-keys", headers={"X-Izmir-Token": "x", "X-Izmir-Protocol": "1"})
+                limited = await http.get("/v1/pq-keys", headers={"X-SSMP-Token": "x", "X-SSMP-Protocol": "1"})
                 assert limited.status_code == 429 and limited.json()["error"]["code"] == "rate_limited"
-                pair = await http.post("/v1/pair", json={}, headers={"X-Izmir-Token": "x", "X-Izmir-Protocol": "1"})
+                pair = await http.post("/v1/pair", json={}, headers={"X-SSMP-Token": "x", "X-SSMP-Protocol": "1"})
                 assert pair.status_code == 429
                 # No token at all is not a guess: answered as before. The right token passes.
                 none = await http.get("/v1/health")
                 assert none.status_code == 403 and none.json()["error"]["code"] == "passphrase_required"
-                assert (await http.get("/v1/health", headers={"X-Izmir-Token": token})).status_code == 200
+                assert (await http.get("/v1/health", headers={"X-SSMP-Token": token})).status_code == 200
                 # After the minute the count starts again.
                 adapter._hub._wrong_tokens.clear()
-                assert (await http.get("/v1/health", headers={"X-Izmir-Token": "x"})).status_code == 403
+                assert (await http.get("/v1/health", headers={"X-SSMP-Token": "x"})).status_code == 403
         finally:
             await adapter.disconnect()
 
@@ -292,14 +292,14 @@ def test_device_names_are_cleaned(env, monkeypatch, capsys):
     try:
         name = devices.devices()[0]["name"]
         assert name.startswith("evil [31mRED [0m second line") and len(name) == 80
-        devices._db.execute("UPDATE devices SET name = ?", ("old\x1b[2Jname",))  # as stored by an older Izmir
+        devices._db.execute("UPDATE devices SET name = ?", ("old\x1b[2Jname",))  # as stored by an older Sealish
     finally:
         devices.close()
     capsys.readouterr()
     for command in ("devices", "pair", "status"):
-        _cli(manager, izmir_cmd=command)
+        _cli(manager, sealish_cmd=command)
     out = capsys.readouterr().out
-    listing = "\n".join(line for line in out.splitlines() if "name" in line and "izmir1." not in line)
+    listing = "\n".join(line for line in out.splitlines() if "name" in line and "ssmp1." not in line)
     assert "old [2Jname" in listing and "\x1b" not in listing
 
 
@@ -326,7 +326,7 @@ def test_a_new_pairing_code_ends_the_earlier_ones(env, monkeypatch, capsys):
 def test_ids_are_matched_whole(env):
     """A client-chosen id is 8-64 characters of [A-Za-z0-9_-] and nothing after them, also no line break."""
     _, manager, _ = env
-    package = manager._cli_commands["izmir"]["handler_fn"].__module__.rsplit(".", 1)[0]
+    package = manager._cli_commands["sealish"]["handler_fn"].__module__.rsplit(".", 1)[0]
     from importlib import import_module
     server = import_module(package + ".server")
     assert server.ID_RE.fullmatch("abcdefgh") and server.ID_RE.fullmatch("A-b_9" * 12)
@@ -355,21 +355,21 @@ def test_pair_send_sync_reply_metrics_files(env, monkeypatch, capsys):
                 served = hashlib.sha256(ssl.PEM_cert_to_DER_cert(pem)).digest()
                 assert served == App(None, _crypto(adapter)).parse(text)["t"]
                 health = (await http.get("/v1/health")).json()
-                assert health["server"] == "izmir" and health["protocol"] == {"min": 1, "max": 1, "deprecated": []}
+                assert health["server"] == "ssmp" and health["protocol"] == {"min": 1, "max": 1, "deprecated": []}
                 assert health["version"] and health["version"][0].isdigit()
                 # Protocol check before anything else: missing, too old, too new.
                 assert (await http.get("/v1/profiles")).json()["error"]["code"] == "bad_protocol"
-                old = await http.get("/v1/profiles", headers={"X-Izmir-Protocol": "0"})
+                old = await http.get("/v1/profiles", headers={"X-SSMP-Protocol": "0"})
                 assert old.status_code == 426 and old.json()["error"]["code"] == "app_outdated"
-                new = await http.get("/v1/profiles", headers={"X-Izmir-Protocol": "99"})
+                new = await http.get("/v1/profiles", headers={"X-SSMP-Protocol": "99"})
                 assert new.status_code == 426 and new.json()["error"]["code"] == "server_outdated"
-                assert (await http.get("/v1/p/default/commands", headers={"X-Izmir-Protocol": "1"})).status_code == 401
+                assert (await http.get("/v1/p/default/commands", headers={"X-SSMP-Protocol": "1"})).status_code == 401
 
                 # Pairing: wrong code refused, right code (any spelling) pairs once, a used code is dead.
                 stranger = App(http, _crypto(adapter))
                 assert (await stranger.pair(text, code="AAAA-AAAA")).status_code == 403
                 garbage = await http.post("/v1/pair", json={"epk": "x", "box": "y"},
-                                          headers={"X-Izmir-Protocol": "1"})
+                                          headers={"X-SSMP-Protocol": "1"})
                 assert garbage.status_code == 400
                 app = App(http, _crypto(adapter))
                 code = app.parse(text)["c"]
@@ -412,16 +412,16 @@ def test_pair_send_sync_reply_metrics_files(env, monkeypatch, capsys):
                 assert conv in (await app.sync("default", cursor))["typing"]
                 long_text = "line of output\n" * 2000
                 assert (await adapter.send(conv, long_text)).success
-                monkeypatch.setenv("HERMES_SESSION_PLATFORM", "izmir")
+                monkeypatch.setenv("HERMES_SESSION_PLATFORM", "sealish")
                 monkeypatch.setenv("HERMES_SESSION_CHAT_ID", conv)
                 t0 = time.time()
-                invoke_hook("post_api_request", platform="izmir", model="m", context_length=200_000,
+                invoke_hook("post_api_request", platform="sealish", model="m", context_length=200_000,
                             started_at=t0, first_chunk_at=t0 + 0.4,
                             usage={"prompt_tokens": 1000, "output_tokens": 50, "reasoning_tokens": 10,
                                    "input_tokens": 900})
-                invoke_hook("post_api_request", platform="izmir", model="m", context_length=200_000,
+                invoke_hook("post_api_request", platform="sealish", model="m", context_length=200_000,
                             started_at=t0, usage={"prompt_tokens": 1300, "output_tokens": 70})
-                await asyncio.to_thread(invoke_hook, "post_llm_call", platform="izmir")
+                await asyncio.to_thread(invoke_hook, "post_llm_call", platform="sealish")
                 png_path = tmp_path / "chart.png"
                 png_path.write_bytes(_png())
                 assert (await adapter.send_image_file(conv, str(png_path), caption="chart")).success
@@ -455,7 +455,7 @@ def test_pair_send_sync_reply_metrics_files(env, monkeypatch, capsys):
                 db_bytes = b"".join(p.read_bytes() for p in adapter._data.iterdir() if p.is_file())
                 assert b"line of output" not in db_bytes and b"/model" not in db_bytes
 
-                # A reply relabelled as the user's (sent back to Izmir) does not decrypt.
+                # A reply relabelled as the user's (sent back to Sealish) does not decrypt.
                 agent_reply = messages["text"]
                 reflected = {"id": uuid.uuid4().hex, "conversation_id": conv, "type": "text",
                              "enc": agent_reply["enc"]}
@@ -464,7 +464,7 @@ def test_pair_send_sync_reply_metrics_files(env, monkeypatch, capsys):
                 # Revoking the device locks it out and changes no key; other devices go on as before.
                 other = await _paired(http.__class__(base_url=base, timeout=10, verify=False), adapter, _pair_code(manager, capsys))
                 old_kek = app.current
-                _cli(manager, izmir_cmd="revoke", device_id=app.device_id[:6])
+                _cli(manager, sealish_cmd="revoke", device_id=app.device_id[:6])
                 assert (await http.get("/v1/p/default/commands")).status_code == 401
                 await other.refresh_keys()
                 assert other.current == old_kek and set(other.keks) == {old_kek}
@@ -474,7 +474,7 @@ def test_pair_send_sync_reply_metrics_files(env, monkeypatch, capsys):
             await adapter.disconnect()
 
     asyncio.run(flow())
-    _cli(manager, izmir_cmd="devices")
+    _cli(manager, sealish_cmd="devices")
     assert "Pixel" in capsys.readouterr().out
 
 
@@ -496,7 +496,7 @@ def test_pairing_is_rate_limited_and_codes_burn(env, monkeypatch, capsys):
                 async def endless():
                     for _ in range(64):
                         yield b"x" * 65536
-                big = await http.post("/v1/pair", content=endless(), headers={"X-Izmir-Protocol": "1"})
+                big = await http.post("/v1/pair", content=endless(), headers={"X-SSMP-Protocol": "1"})
                 assert big.status_code == 413
                 for _ in range(3):
                     await app.pair(text, code="ZZZZ-ZZZZ")
@@ -514,8 +514,11 @@ def test_pairing_passphrase(env, monkeypatch, capsys):
     registry, manager, _ = env
     adapter = _adapter(registry, monkeypatch, [])
     from importlib import import_module
-    package = manager._cli_commands["izmir"]["handler_fn"].__module__.rsplit(".", 1)[0]
+    package = manager._cli_commands["sealish"]["handler_fn"].__module__.rsplit(".", 1)[0]
     store, cli = (import_module(f"{package}.{m}") for m in ("store", "cli"))
+    # No Tailscale on this machine here: setup then asks no notifications question (tests/notifications covers it).
+    monkeypatch.setattr(import_module(f"{package}.notifications.settings"), "tailscale_name",
+                        lambda: ("", "Tailscale is not installed on this machine"))
     secret = "correct horse battery staple"
 
     def typed(*answers):
@@ -525,18 +528,18 @@ def test_pairing_passphrase(env, monkeypatch, capsys):
 
     capsys.readouterr()
     typed("short", "short", secret, "something else", secret, secret)  # too short, then a mismatch, then right
-    _cli(manager, izmir_cmd="passphrase", remove=False)
+    _cli(manager, sealish_cmd="passphrase", remove=False)
     out = capsys.readouterr().out
     assert "at least 8 characters" in out and "differ" in out and "complex and long is stronger" in out
     salt, key = store.load_passphrase()
     assert len(salt) == 16 and key == _crypto(adapter).passphrase_key(f"  {secret} ", salt)  # spaces around ignored
     assert secret not in (store.deployment_dir() / store.PASSPHRASE_FILE).read_text()  # only the derived key
-    _cli(manager, izmir_cmd="status")
+    _cli(manager, sealish_cmd="status")
     assert "Passphrase:       set" in capsys.readouterr().out
-    _cli(manager, izmir_cmd="pair")
+    _cli(manager, sealish_cmd="pair")
     out = capsys.readouterr().out
     assert "asks for the pairing passphrase" in out
-    text = next(l for l in out.splitlines() if l.strip().startswith("izmir1.")).strip()
+    text = next(l for l in out.splitlines() if l.strip().startswith("ssmp1.")).strip()
 
     async def flow():
         assert await adapter.connect()
@@ -550,10 +553,10 @@ def test_pairing_passphrase(env, monkeypatch, capsys):
                 assert parsed["f"] == c.QR_PASSPHRASE | c.QR_POST_QUANTUM and parsed["s"] == salt
                 token = c.api_token(c.passphrase_key(secret, salt))
                 # Strangers: health and pair answer only with the token, before anything is counted.
-                P = {"X-Izmir-Protocol": "1"}
+                P = {"X-SSMP-Protocol": "1"}
                 assert (await raw.get("/v1/health")).status_code == 403
-                assert (await raw.get("/v1/health", headers={"X-Izmir-Token": "x" * 43})).status_code == 403
-                assert (await raw.get("/v1/health", headers={"X-Izmir-Token": token})).status_code == 200
+                assert (await raw.get("/v1/health", headers={"X-SSMP-Token": "x" * 43})).status_code == 403
+                assert (await raw.get("/v1/health", headers={"X-SSMP-Token": token})).status_code == 200
                 for i in range(15):  # more than the pairing limit and the code's 5 tries: none of them counts
                     r = await app.pair(text)  # no passphrase: no token
                     assert r.status_code == 403 and r.json()["error"]["code"] == "passphrase_required"
@@ -565,14 +568,14 @@ def test_pairing_passphrase(env, monkeypatch, capsys):
                 assert ok.status_code == 200 and (await http.get("/v1/profiles")).status_code == 200
                 # A paired app checks health signed, with no token; the answer is signed too.
                 health = await http.get("/v1/health")
-                assert health.status_code == 200 and health.headers.get("X-Izmir-Signature")
-                forged = {**P, "X-Izmir-Device": app.device_id, "X-Izmir-Time": str(int(time.time())),
-                          "X-Izmir-Nonce": "A" * 22, "X-Izmir-Signature": "AAAA"}
+                assert health.status_code == 200 and health.headers.get("X-SSMP-Signature")
+                forged = {**P, "X-SSMP-Device": app.device_id, "X-SSMP-Time": str(int(time.time())),
+                          "X-SSMP-Nonce": "A" * 22, "X-SSMP-Signature": "AAAA"}
                 assert (await raw.get("/v1/health", headers=forged)).status_code == 401
                 # The right token with a box not made with the passphrase key: counted, and 5 of them burn a code.
                 fresh = _pair_code(manager, capsys)
                 guesser = App(httpx.AsyncClient(base_url=base, timeout=10, verify=False), c)
-                guesser.http.headers["X-Izmir-Token"] = token
+                guesser.http.headers["X-SSMP-Token"] = token
                 for _ in range(5):
                     r = await guesser.pair(fresh)
                     assert r.status_code == 403 and r.json()["error"]["code"] == "bad_passphrase"
@@ -580,13 +583,13 @@ def test_pairing_passphrase(env, monkeypatch, capsys):
                 await guesser.http.aclose()
                 # A new passphrase does not affect a paired phone (its signed calls, health included).
                 typed("a brand new passphrase", "a brand new passphrase")
-                _cli(manager, izmir_cmd="passphrase", remove=False)
+                _cli(manager, sealish_cmd="passphrase", remove=False)
                 assert (await http.get("/v1/profiles")).status_code == 200
                 assert (await http.get("/v1/health")).status_code == 200
                 adapter._hub._wrong_tokens.clear()  # as after a minute without wrong tokens
-                assert (await raw.get("/v1/health", headers={"X-Izmir-Token": token})).status_code == 403  # old token
+                assert (await raw.get("/v1/health", headers={"X-SSMP-Token": token})).status_code == 403  # old token
                 # Removed: health is open again, the QR has no flag and the QR alone pairs.
-                _cli(manager, izmir_cmd="passphrase", remove=True)
+                _cli(manager, sealish_cmd="passphrase", remove=True)
                 assert (await raw.get("/v1/health")).status_code == 200
                 plain = _pair_code(manager, capsys)
                 other = App(httpx.AsyncClient(base_url=base, timeout=10, verify=False), c)
@@ -597,7 +600,7 @@ def test_pairing_passphrase(env, monkeypatch, capsys):
 
     asyncio.run(flow())
     assert store.load_passphrase() is None
-    _cli(manager, izmir_cmd="status")
+    _cli(manager, sealish_cmd="status")
     assert "Passphrase:       none" in capsys.readouterr().out
     # Interactive setup: add (y), keep (Enter), change (c), remove (r).
     monkeypatch.setattr(cli, "_profiles", lambda: [("default", True)])
@@ -667,7 +670,7 @@ def test_approval_and_clarify_cards(env, monkeypatch, capsys):
         from tools.approval_gateway_wait import _ApprovalEntry
     except ImportError:
         from approval.gateway_wait import _ApprovalEntry
-    session, conv = "agent:main:izmir:dm:c1", uuid.uuid4().hex
+    session, conv = "agent:main:sealish:dm:c1", uuid.uuid4().hex
     entry = _ApprovalEntry({"command": "rm -rf build", "request_id": "req-1"})
     approval._gateway_queues[session] = [entry]  # what the agent thread registers while it waits (test setup)
 
@@ -733,16 +736,16 @@ def test_approval_and_clarify_cards(env, monkeypatch, capsys):
 
 
 def test_voice_messages_switch(env, monkeypatch, capsys):
-    """`hermes izmir voice on` lets apps offer voice messages: /v1/profiles says so unless Hermes's speech-to-text
+    """`hermes sealish voice on` lets apps offer voice messages: /v1/profiles says so unless Hermes's speech-to-text
     is turned off."""
     registry, manager, tmp_path = env
     import hermes_cli.gateway_setup_wizard as wizard
     saved: dict = {}
     monkeypatch.setattr(wizard, "save_env_values", lambda **v: saved.update(v))
-    _cli(manager, izmir_cmd="voice", state="on")
-    assert saved == {"IZMIR_VOICE": "true"}
-    monkeypatch.setenv("IZMIR_VOICE", "true")
-    _cli(manager, izmir_cmd="status")
+    _cli(manager, sealish_cmd="voice", state="on")
+    assert saved == {"SEALISH_VOICE": "true"}
+    monkeypatch.setenv("SEALISH_VOICE", "true")
+    _cli(manager, sealish_cmd="status")
     assert "Voice messages:   on" in capsys.readouterr().out
     config = tmp_path / "home" / "config.yaml"
 
@@ -762,15 +765,15 @@ def test_voice_messages_switch(env, monkeypatch, capsys):
     monkeypatch.delenv("GROQ_API_KEY", raising=False)
     config.write_text(base + "stt:\n  provider: groq\n")  # a provider without its key: not ready
     assert [p["voice"] for p in asyncio.run(profiles())] == [False]
-    _cli(manager, izmir_cmd="status")
+    _cli(manager, sealish_cmd="status")
     assert "speech-to-text is not set up" in capsys.readouterr().out
     monkeypatch.setenv("GROQ_API_KEY", "test-key")  # now it has what it needs
     assert [p["voice"] for p in asyncio.run(profiles())] == [True]
     config.write_text(base + "stt:\n  enabled: false\n  provider: groq\n")  # speech-to-text turned off in Hermes
     assert [p["voice"] for p in asyncio.run(profiles())] == [False]
-    monkeypatch.setenv("IZMIR_VOICE", "false")
-    _cli(manager, izmir_cmd="voice", state="off")
-    assert saved == {"IZMIR_VOICE": "false"}
+    monkeypatch.setenv("SEALISH_VOICE", "false")
+    _cli(manager, sealish_cmd="voice", state="off")
+    assert saved == {"SEALISH_VOICE": "false"}
 
 
 def test_restart_notices_are_passing_notices(env, monkeypatch, capsys):
@@ -805,7 +808,7 @@ def test_restart_notices_are_passing_notices(env, monkeypatch, capsys):
                 events = (await app.sync("default"))["events"]
                 assert len([e for e in events if e["kind"] == "notice"]) == 4
                 boot = (await http.get("/v1/p/default/sync", params={"cursor": -1})).json()["boot"]
-                assert boot and (await app.sync("default"))["boot"] == boot  # the same while Izmir runs
+                assert boot and (await app.sync("default"))["boot"] == boot  # the same while Sealish runs
         finally:
             await adapter.disconnect()
 
@@ -896,11 +899,11 @@ def test_profiles_share_one_listener(env, monkeypatch, capsys, tmp_path):
     registry, manager, _ = env
     main_events: list = []
     main = _adapter(registry, monkeypatch, main_events)  # built while HERMES_HOME is the main home
-    factory = registry.get("izmir").adapter_factory
+    factory = registry.get("sealish").adapter_factory
     work_home = Path(os.environ["HERMES_HOME"]) / "profiles" / "work"
     work_home.mkdir(parents=True)
     monkeypatch.setenv("HERMES_HOME", str(work_home))
-    monkeypatch.setenv("IZMIR_NAME", "Work")
+    monkeypatch.setenv("SEALISH_NAME", "Work")
     work_events: list = []
     from gateway.config import PlatformConfig
     work = factory(PlatformConfig(enabled=True, extra={"port": "0"}))  # built in the work profile's home
@@ -951,11 +954,11 @@ def test_renaming_and_removing_a_profile_from_the_app(env, monkeypatch, capsys, 
     """An app renames a profile and removes one: every device sees it, the settings are saved, the last one stays."""
     registry, manager, _ = env
     main = _adapter(registry, monkeypatch, [])
-    factory = registry.get("izmir").adapter_factory
+    factory = registry.get("sealish").adapter_factory
     work_home = Path(os.environ["HERMES_HOME"]) / "profiles" / "work"
     work_home.mkdir(parents=True)
     monkeypatch.setenv("HERMES_HOME", str(work_home))
-    monkeypatch.setenv("IZMIR_NAME", "Work")
+    monkeypatch.setenv("SEALISH_NAME", "Work")
     from gateway.config import PlatformConfig
     work = factory(PlatformConfig(enabled=True, extra={"port": "0"}))  # built in the work profile's home
     monkeypatch.setenv("HERMES_HOME", str(work_home.parent.parent))
@@ -978,7 +981,7 @@ def test_renaming_and_removing_a_profile_from_the_app(env, monkeypatch, capsys, 
 
                 r = await app.rename_profile("work", "  Office  ")
                 assert r.status_code == 200 and r.json() == {"profile": {"id": "work", "name": "Office", "voice": False}}
-                assert saved == [{"IZMIR_NAME": "Office"}]
+                assert saved == [{"SEALISH_NAME": "Office"}]
                 assert await names(other) == ["Test Hermes", "Office"]  # the other phone sees it
                 # Also refused: what Hermes's .env reading would take as a variable, a quote, a comment or an
                 # assignment (the name is saved there), e.g. a name that reads another setting of the profile.
@@ -994,14 +997,14 @@ def test_renaming_and_removing_a_profile_from_the_app(env, monkeypatch, capsys, 
                 assert (await app.send("work", conv, "kept")).status_code == 200
                 r = await app.remove_profile("work")
                 assert r.status_code == 200 and r.json() == {"removed": "work"}
-                assert saved[-1] == {"IZMIR_ENABLED": "false"}
+                assert saved[-1] == {"SEALISH_ENABLED": "false"}
                 assert await names(other) == ["Test Hermes"]
                 assert (await http.get("/v1/p/work/commands")).status_code == 404
-                assert (work_home / "plugin-data" / "izmir").exists() or any(work_home.rglob("chats.db"))
+                assert (work_home / "plugin-data" / "sealish").exists() or any(work_home.rglob("chats.db"))
                 # The last profile cannot be removed from an app (apps would lose the listener).
                 r = await app.remove_profile("default")
                 assert r.status_code == 409 and r.json()["error"]["code"] == "last_profile"
-                assert await names(app) == ["Test Hermes"] and saved[-1] == {"IZMIR_ENABLED": "false"} and len(saved) == 2
+                assert await names(app) == ["Test Hermes"] and saved[-1] == {"SEALISH_ENABLED": "false"} and len(saved) == 2
         finally:
             await work.disconnect()
             await main.disconnect()
@@ -1013,25 +1016,25 @@ def test_shared_settings_are_kept_unless_a_change_is_confirmed(env, monkeypatch,
     """The first setup sets the shared listener; later setups keep it unless a change is confirmed."""
     _, manager, tmp_path = env
     from importlib import import_module
-    store = import_module(manager._cli_commands["izmir"]["handler_fn"].__module__.rsplit(".", 1)[0] + ".store")
+    store = import_module(manager._cli_commands["sealish"]["handler_fn"].__module__.rsplit(".", 1)[0] + ".store")
     assert store.load_shared_config() == {"host": "127.0.0.1", "port": 8790, "app_address": "",
                                          "tls_proxy": False, "allow_ecc_only_phones": True}  # from the fixture
     answers: list = []
     monkeypatch.setattr("builtins.input", lambda q: answers.append(q) or "n")
-    _cli(manager, izmir_cmd="setup", port=8800, host=None, name="", yes=False, app_address=None)
+    _cli(manager, sealish_cmd="setup", port=8800, host=None, name="", yes=False, app_address=None)
     assert store.load_shared_config()["port"] == 8790 and "8800" in answers[0]  # asked, declined, kept
     monkeypatch.setattr("builtins.input", lambda q: "y")
-    _cli(manager, izmir_cmd="setup", port=8800, host=None, name="", yes=False, app_address=None)
+    _cli(manager, sealish_cmd="setup", port=8800, host=None, name="", yes=False, app_address=None)
     assert store.load_shared_config()["port"] == 8800  # confirmed
     # No change asked: no question; the app address is saved without one and goes into the pairing text.
-    _cli(manager, izmir_cmd="setup", port=None, host=None, name="", yes=False, app_address="192.168.1.30:8790")
+    _cli(manager, sealish_cmd="setup", port=None, host=None, name="", yes=False, app_address="192.168.1.30:8790")
     assert store.load_shared_config() == {"host": "127.0.0.1", "port": 8800, "app_address": "192.168.1.30:8790",
                                          "tls_proxy": False, "allow_ecc_only_phones": True}
-    _cli(manager, izmir_cmd="status")
+    _cli(manager, sealish_cmd="status")
     out = capsys.readouterr().out
     assert "127.0.0.1:8800" in out and "192.168.1.30:8790" in out
     text = _pair_code(manager, capsys)
-    crypto = import_module(manager._cli_commands["izmir"]["handler_fn"].__module__.rsplit(".", 1)[0] + ".crypto")
+    crypto = import_module(manager._cli_commands["sealish"]["handler_fn"].__module__.rsplit(".", 1)[0] + ".crypto")
     assert App(None, crypto).parse(text)["a"] == "192.168.1.30:8790"
 
 
@@ -1061,8 +1064,8 @@ def test_deleting_a_conversation(env, monkeypatch, capsys):
                 store = open_persistence(profile_scope())
                 try:
                     for sid, chat in (("sess-drop", drop), ("sess-drop-old", drop), ("sess-keep", keep)):
-                        store.sessions.create(NewSession(session_id=sid, source="izmir", chat_id=chat, chat_type="dm",
-                                                         origin={"platform": "izmir", "chat_id": chat, "chat_type": "dm"}))
+                        store.sessions.create(NewSession(session_id=sid, source="sealish", chat_id=chat, chat_type="dm",
+                                                         origin={"platform": "sealish", "chat_id": chat, "chat_type": "dm"}))
                 finally:
                     store.close()
                 gone_id = uuid.uuid4().hex  # a message of the chat that will be deleted
@@ -1074,7 +1077,7 @@ def test_deleting_a_conversation(env, monkeypatch, capsys):
 
                 assert gone_id.encode() in on_disk()
                 r = await http.delete(f"/v1/p/default/conversations/{drop}")
-                assert r.status_code == 200 and r.json()["hermes_session"] == "deleted"
+                assert r.status_code == 200 and r.json()["agent_session"] == "deleted"
                 # The deleted rows are overwritten, not only marked as free: the message's id is nowhere in the files.
                 assert gone_id.encode() not in on_disk()
                 store = open_persistence(profile_scope())
@@ -1100,26 +1103,26 @@ def test_deleting_a_conversation(env, monkeypatch, capsys):
 
 
 def test_home_chat_for_cron_and_hermes_send(env, monkeypatch, capsys):
-    """`hermes izmir home on` gives Hermes a home chat: cron in the gateway (live adapter) and `hermes send` from
+    """`hermes sealish home on` gives Hermes a home chat: cron in the gateway (live adapter) and `hermes send` from
     another process (standalone sender, picked up by a waiting sync) arrive in "Hermes updates", which comes back
     after the user deletes it."""
     registry, manager, tmp_path = env
     import hermes_cli.gateway_setup_wizard as wizard
     saved: dict = {}
     monkeypatch.setattr(wizard, "save_env_values", lambda **v: saved.update(v))
-    _cli(manager, izmir_cmd="status")
+    _cli(manager, sealish_cmd="status")
     assert "Home chat:        off" in capsys.readouterr().out
-    _cli(manager, izmir_cmd="home", state="on", name=None)
-    home = saved["IZMIR_HOME_CHANNEL"]
+    _cli(manager, sealish_cmd="home", state="on", name=None)
+    home = saved["SEALISH_HOME_CHANNEL"]
     assert len(home) == 32
-    monkeypatch.setenv("IZMIR_HOME_CHANNEL", home)  # what the profile's .env now holds
-    _cli(manager, izmir_cmd="home", state="on", name=None)
-    assert saved["IZMIR_HOME_CHANNEL"] == home  # turning it on again keeps the same chat
-    _cli(manager, izmir_cmd="status")
+    monkeypatch.setenv("SEALISH_HOME_CHANNEL", home)  # what the profile's .env now holds
+    _cli(manager, sealish_cmd="home", state="on", name=None)
+    assert saved["SEALISH_HOME_CHANNEL"] == home  # turning it on again keeps the same chat
+    _cli(manager, sealish_cmd="status")
     assert 'Home chat:        on, "Hermes updates"' in capsys.readouterr().out
-    # Hermes now accepts `deliver: izmir` and resolves it to the home chat.
+    # Hermes now accepts `deliver: sealish` and resolves it to the home chat.
     from cron.scheduler_delivery import _get_home_target_chat_id, _is_known_delivery_platform
-    assert _is_known_delivery_platform("izmir") and _get_home_target_chat_id("izmir") == home
+    assert _is_known_delivery_platform("sealish") and _get_home_target_chat_id("sealish") == home
     received: list = []
     adapter = _adapter(registry, monkeypatch, received)
     text = _pair_code(manager, capsys)
@@ -1134,7 +1137,7 @@ def test_home_chat_for_cron_and_hermes_send(env, monkeypatch, capsys):
                 # Cron inside the gateway: the live adapter creates the home chat with its title.
                 assert (await adapter.send(home, "Daily report")).success
                 assert [(c["id"], c["title"]) for c in await app.conversations("default")] == [(home, "Hermes updates")]
-                # `hermes send --to izmir` from another process: Hermes finds no live adapter there and uses the
+                # `hermes send --to sealish` from another process: Hermes finds no live adapter there and uses the
                 # standalone sender, which writes to the store; a waiting sync picks it up without a notify.
                 cursor = (await app.sync("default"))["cursor"]
                 started = time.monotonic()
@@ -1142,13 +1145,14 @@ def test_home_chat_for_cron_and_hermes_send(env, monkeypatch, capsys):
                 await asyncio.sleep(0.2)
                 from gateway.outbound.send import send_message_tool
                 result = json.loads(await asyncio.to_thread(
-                    send_message_tool, {"action": "send", "target": "izmir", "message": "From hermes send"}))
+                    send_message_tool, {"action": "send", "target": "sealish", "message": "From hermes send"}))
                 assert result.get("success"), result
                 events = (await waiting)["events"]
                 assert time.monotonic() - started < 5
                 assert [e["data"]["body"]["text"] for e in events if e["kind"] == "message"] == ["From hermes send"]
                 # Files through the standalone sender too (e.g. a chart a cron job made).
-                sent = await registry.get("izmir").standalone_sender_fn(None, home, "", media_files=[(str(png), False)])
+                send = registry.get("sealish").standalone_sender_fn
+                sent = await send(None, home, "", media_files=[(str(png), False)])
                 assert sent["success"]
                 last = [e for e in (await app.sync("default"))["events"] if e["kind"] == "message"][-1]["data"]
                 assert last["type"] == "file" and last["body"]["name"] == "chart.png"
@@ -1160,7 +1164,7 @@ def test_home_chat_for_cron_and_hermes_send(env, monkeypatch, capsys):
                 other = uuid.uuid4().hex
                 await app.send("default", other, "hi")
                 assert (await http.delete(f"/v1/p/default/conversations/{other}")).status_code == 200
-                assert (await registry.get("izmir").standalone_sender_fn(None, other, "late"))["success"]
+                assert (await registry.get("sealish").standalone_sender_fn(None, other, "late"))["success"]
                 assert other not in [c["id"] for c in await app.conversations("default")]
         finally:
             await adapter.disconnect()
@@ -1169,20 +1173,20 @@ def test_home_chat_for_cron_and_hermes_send(env, monkeypatch, capsys):
     # `/sethome` in another chat saves it in config.yaml too; `home off` clears both, so cron stops for real.
     from gateway.config import HomeChannel, Platform, persist_home_channel
     other = uuid.uuid4().hex
-    persist_home_channel(HomeChannel(platform=Platform("izmir"), chat_id=other, name="Izmir"))
-    monkeypatch.delenv("IZMIR_HOME_CHANNEL")
+    persist_home_channel(HomeChannel(platform=Platform("sealish"), chat_id=other, name="Sealish"))
+    monkeypatch.delenv("SEALISH_HOME_CHANNEL")
     assert cli_home_on(manager)
-    _cli(manager, izmir_cmd="home", state="off", name=None)
-    assert saved["IZMIR_HOME_CHANNEL"] == "" and not cli_home_on(manager)
-    _cli(manager, izmir_cmd="status")
+    _cli(manager, sealish_cmd="home", state="off", name=None)
+    assert saved["SEALISH_HOME_CHANNEL"] == "" and not cli_home_on(manager)
+    _cli(manager, sealish_cmd="status")
     assert "Home chat:        off" in capsys.readouterr().out
-    assert _get_home_target_chat_id("izmir") == ""
+    assert _get_home_target_chat_id("sealish") == ""
 
 
 def cli_home_on(manager) -> bool:
     """The plugin's own `home_on()` (the copy Hermes loaded)."""
     from importlib import import_module
-    package = manager._cli_commands["izmir"]["handler_fn"].__module__.rsplit(".", 1)[0]
+    package = manager._cli_commands["sealish"]["handler_fn"].__module__.rsplit(".", 1)[0]
     return import_module(f"{package}.cli").home_on()
 
 
@@ -1194,16 +1198,17 @@ def test_profile_from_another_plugin_copy(env, monkeypatch, capsys, tmp_path):
     registry, manager, _ = env
     main = _adapter(registry, monkeypatch, [])
     text = _pair_code(manager, capsys)
-    copy_dir = tmp_path / "izmir_copy2"  # what Hermes does per profile: same files, another module name
+    copy_dir = tmp_path / "sealish_copy2"  # what Hermes does per profile: same files, another module name
     shutil.copytree(PLUGIN_DIR, copy_dir, ignore=shutil.ignore_patterns("tests", "tools", "docs", "__pycache__", ".git"))
-    spec = importlib.util.spec_from_file_location("izmir_copy2", copy_dir / "__init__.py",
+    spec = importlib.util.spec_from_file_location("sealish_copy2", copy_dir / "__init__.py",
                                                   submodule_search_locations=[str(copy_dir)])
     module = importlib.util.module_from_spec(spec)
-    sys.modules["izmir_copy2"] = module
+    sys.modules["sealish_copy2"] = module
     spec.loader.exec_module(module)
-    other = importlib.import_module("izmir_copy2.server")
-    other_keys = importlib.import_module("izmir_copy2.store").devices_store()  # same deployment keys, other copy
-    other_store = importlib.import_module("izmir_copy2.store").Store(tmp_path / "other.db", keyring=other_keys.keyring)
+    other = importlib.import_module("sealish_copy2.server")
+    other_keys = importlib.import_module("sealish_copy2.store").devices_store()  # same deployment keys, other copy
+    other_module = importlib.import_module("sealish_copy2.store")
+    other_store = other_module.Store(tmp_path / "other.db", keyring=other_keys.keyring)
 
     async def no_op(*_args):
         """Stand-in callback."""
@@ -1225,7 +1230,7 @@ def test_profile_from_another_plugin_copy(env, monkeypatch, capsys, tmp_path):
             await main.disconnect()
             other_store.close()
             other_keys.close()
-            sys.modules.pop("izmir_copy2", None)
+            sys.modules.pop("sealish_copy2", None)
 
     asyncio.run(flow())
 
@@ -1298,7 +1303,7 @@ def test_files_from_the_app(env, monkeypatch, capsys):
 
 def test_voice_message_becomes_the_users_text(env, monkeypatch, capsys):
     """Hermes's echo of what it heard (🎙️ "…") turns the user's voice message into a message of type transcript
-    with the same id; the recording is deleted on Izmir; the chat is named after the words. An echo with no voice
+    with the same id; the recording is deleted on Sealish; the chat is named after the words. An echo with no voice
     message waiting, and any other text, stay messages from Hermes."""
     registry, manager, _ = env
     received: list = []
@@ -1329,20 +1334,20 @@ def test_voice_message_becomes_the_users_text(env, monkeypatch, capsys):
 
                 # Another message from Hermes may come first; the echo goes to the voice message waiting longest.
                 assert (await adapter.send(conv, "A hint from Hermes")).success
-                echo = await adapter.send(conv, '\U0001F399\uFE0F "What is the weather\nin Izmir?"')
+                echo = await adapter.send(conv, '\U0001F399\uFE0F "What is the weather\nin Sealish?"')
                 assert echo.success and echo.message_id == first
                 events = (await app.sync("default"))["events"]
                 versions = [e["data"] for e in events if e["kind"] == "message" and e["data"]["id"] == first]
                 assert [v["type"] for v in versions] == ["file", "transcript"]  # the same id, sent again
                 assert versions[1]["sender"] == "user" and versions[1]["created"] == versions[0]["created"]
-                assert versions[1]["body"] == {"text": "What is the weather\nin Izmir?"}
+                assert versions[1]["body"] == {"text": "What is the weather\nin Sealish?"}
                 page = (await http.get(f"/v1/p/default/conversations/{conv}/messages")).json()["messages"]
                 assert {m["id"]: m["type"] for m in page}[first] == "transcript"
                 assert not any(e["kind"] == "message" and e["data"]["sender"] == "agent"
                                and "weather" in str(e["data"]["body"]) for e in events)  # no message from Hermes
-                assert (await app.conversations("default"))[0]["title"] == "What is the weather in Izmir?"
+                assert (await app.conversations("default"))[0]["title"] == "What is the weather in Sealish?"
 
-                # The recording is gone on Izmir; the second one is still there.
+                # The recording is gone on Sealish; the second one is still there.
                 assert not (blobs / first_file).exists() and adapter._store.file(first_file) is None
                 assert (await http.get(f"/v1/p/default/files/{first_file}")).status_code == 404
                 assert await app.download("default", second_file, second_key) == ogg
@@ -1350,7 +1355,7 @@ def test_voice_message_becomes_the_users_text(env, monkeypatch, capsys):
                 # The next echo (here in the form one language uses) goes to the second voice message.
                 assert (await adapter.send(conv, "\U0001F399\uFE0F \u00ABSecond\u00BB")).message_id == second
                 assert not (blobs / second_file).exists()
-                assert (await app.conversations("default"))[0]["title"] == "What is the weather in Izmir?"  # kept
+                assert (await app.conversations("default"))[0]["title"] == "What is the weather in Sealish?"  # kept
 
                 # No voice message is waiting: the same form is an ordinary message from Hermes, like any text.
                 plain = await adapter.send(conv, '\U0001F399\uFE0F "not a transcript"')
@@ -1429,22 +1434,22 @@ def test_requests_are_signed_both_ways(env, monkeypatch, capsys):
                     """Signature headers as an app makes them (optionally with a chosen time, nonce or device)."""
                     timestamp = timestamp or str(int(time.time()))
                     nonce = nonce or c.b64e(os.urandom(16))
-                    return {"X-Izmir-Protocol": "1", "X-Izmir-Device": device or app.device_id,
-                            "X-Izmir-Time": timestamp, "X-Izmir-Nonce": nonce,
-                            "X-Izmir-Signature": c.ecdsa_sign(app.sign_key, c.request_string(method, path, timestamp,
+                    return {"X-SSMP-Protocol": "1", "X-SSMP-Device": device or app.device_id,
+                            "X-SSMP-Time": timestamp, "X-SSMP-Nonce": nonce,
+                            "X-SSMP-Signature": c.ecdsa_sign(app.sign_key, c.request_string(method, path, timestamp,
                                                                                           nonce, body))}
 
                 def answer_ok(r, h):
-                    """True when the answer carries Izmir's signature for this request."""
-                    return c.ecdsa_ok(app.server_key, c.response_string(h["X-Izmir-Nonce"], r.status_code,
-                                                                             r.content), r.headers.get("X-Izmir-Signature", ""))
+                    """True when the answer carries Sealish's signature for this request."""
+                    return c.ecdsa_ok(app.server_key, c.response_string(h["X-SSMP-Nonce"], r.status_code,
+                                                                             r.content), r.headers.get("X-SSMP-Signature", ""))
 
                 h = headers("GET", "/v1/profiles")
                 first = await raw.get("/v1/profiles", headers=h)
                 assert first.status_code == 200 and answer_ok(first, h)
                 # A forged or altered answer does not verify.
-                assert not c.ecdsa_ok(app.server_key, c.response_string(h["X-Izmir-Nonce"], 200, b"{}"),
-                                          first.headers["X-Izmir-Signature"])
+                assert not c.ecdsa_ok(app.server_key, c.response_string(h["X-SSMP-Nonce"], 200, b"{}"),
+                                          first.headers["X-SSMP-Signature"])
                 # The same signed request again: a replay.
                 again = await raw.get("/v1/profiles", headers=h)
                 assert again.status_code == 401 and again.json()["error"]["code"] == "replayed" and answer_ok(again, h)
@@ -1453,12 +1458,12 @@ def test_requests_are_signed_both_ways(env, monkeypatch, capsys):
                 h = headers("POST", path, b'{"value":"yes"}')
                 changed = await raw.post(path, content=b'{"value":"no"}', headers=h)
                 assert changed.status_code == 401 and changed.json()["error"]["code"] == "bad_signature"
-                # Not signed: this caller did not show the device's key, so Izmir signs nothing for its nonce.
-                assert "X-Izmir-Signature" not in changed.headers
+                # Not signed: this caller did not show the device's key, so Sealish signs nothing for its nonce.
+                assert "X-SSMP-Signature" not in changed.headers
                 h = headers("GET", "/v1/p/default/commands")
                 moved = await raw.get("/v1/profiles", headers=h)
                 assert moved.json()["error"]["code"] == "bad_signature"
-                # A clock more than 5 minutes off: refused, with Izmir's time so the app can adjust.
+                # A clock more than 5 minutes off: refused, with Sealish's time so the app can adjust.
                 h = headers("GET", "/v1/profiles", timestamp=str(int(time.time()) - 1000))
                 stale = await raw.get("/v1/profiles", headers=h)
                 assert stale.status_code == 401 and stale.json()["error"]["code"] == "bad_time" and answer_ok(stale, h)
@@ -1472,30 +1477,30 @@ def test_requests_are_signed_both_ways(env, monkeypatch, capsys):
                 assert (await raw.get("/v1/profiles", headers=h)).json()["error"]["code"] == "bad_signature"
                 app.sign_key = real
                 # Unsigned, or signed for an unknown device.
-                assert (await raw.get("/v1/profiles", headers={"X-Izmir-Protocol": "1"})).status_code == 401
+                assert (await raw.get("/v1/profiles", headers={"X-SSMP-Protocol": "1"})).status_code == 401
                 h = headers("GET", "/v1/profiles", device="unknown-device")
                 unknown = await raw.get("/v1/profiles", headers=h)
-                assert unknown.json()["error"]["code"] == "unauthorized" and "X-Izmir-Signature" not in unknown.headers
+                assert unknown.json()["error"]["code"] == "unauthorized" and "X-SSMP-Signature" not in unknown.headers
                 # A stranger gets no signature for a nonce of its choice: not with a device id alone, not with a
-                # protocol Izmir refuses, not with a signature made by another key.
+                # protocol Sealish refuses, not with a signature made by another key.
                 nonce = c.b64e(os.urandom(16))
-                for extra in ({"X-Izmir-Device": app.device_id}, {"X-Izmir-Protocol": "0"},
-                              {"X-Izmir-Protocol": "0", "X-Izmir-Device": app.device_id, "X-Izmir-Time": "1",
-                               "X-Izmir-Signature": "AAAA"}):
+                for extra in ({"X-SSMP-Device": app.device_id}, {"X-SSMP-Protocol": "0"},
+                              {"X-SSMP-Protocol": "0", "X-SSMP-Device": app.device_id, "X-SSMP-Time": "1",
+                               "X-SSMP-Signature": "AAAA"}):
                     for path in ("/v1/profiles", "/v1/health"):
-                        r = await raw.get(path, headers={"X-Izmir-Protocol": "1", "X-Izmir-Nonce": nonce, **extra})
-                        signed_health = path == "/v1/health" and "X-Izmir-Device" in extra
+                        r = await raw.get(path, headers={"X-SSMP-Protocol": "1", "X-SSMP-Nonce": nonce, **extra})
+                        signed_health = path == "/v1/health" and "X-SSMP-Device" in extra
                         assert r.status_code in ((401, 426) if path != "/v1/health" or signed_health else (200,))
-                        assert "X-Izmir-Signature" not in r.headers and "X-Izmir-Signature-PQ" not in r.headers
+                        assert "X-SSMP-Signature" not in r.headers and "X-SSMP-Signature-PQ" not in r.headers
                 # A nonce is base64url, 16-64 characters: one with the separator of the signed strings, a short
                 # one and a long one are refused although the device's signature over them is valid.
                 for odd in ("a|200|" + "A" * 20, "A" * 15, "A" * 65, "A" * 20 + "+/"):
                     h = headers("GET", "/v1/profiles", nonce=odd)
                     r = await raw.get("/v1/profiles", headers=h)
                     assert r.status_code == 401 and r.json()["error"]["code"] == "unauthorized", odd
-                    assert "X-Izmir-Signature" not in r.headers
+                    assert "X-SSMP-Signature" not in r.headers
                 # A paired phone with a refused protocol number: the refusal is signed, its signature was valid.
-                h = {**headers("GET", "/v1/profiles"), "X-Izmir-Protocol": "0"}
+                h = {**headers("GET", "/v1/profiles"), "X-SSMP-Protocol": "0"}
                 old = await raw.get("/v1/profiles", headers=h)
                 assert old.status_code == 426 and old.json()["error"]["code"] == "app_outdated" and answer_ok(old, h)
                 # Uploads and downloads go through the same signatures (the body included).
@@ -1510,7 +1515,7 @@ def test_requests_are_signed_both_ways(env, monkeypatch, capsys):
                 waiting = asyncio.create_task(http.get("/v1/p/default/sync", params={"cursor": cursor, "wait": 60}))
                 await asyncio.sleep(0.3)
                 started = time.monotonic()
-                _cli(manager, izmir_cmd="revoke", device_id=app.device_id[:6])
+                _cli(manager, sealish_cmd="revoke", device_id=app.device_id[:6])
                 ended = await asyncio.wait_for(waiting, timeout=10)
                 assert time.monotonic() - started < 8
                 assert ended.status_code == 401 and ended.json()["error"] == {
@@ -1534,7 +1539,7 @@ def test_requests_are_signed_both_ways(env, monkeypatch, capsys):
 def test_old_devices_are_retired(tmp_path, env):
     """Devices paired before hardware-held keys are kept as revoked, and the KEK rotates."""
     import sqlite3
-    store_mod = sys.modules[next(m for m in sys.modules if m.endswith("izmir.store"))]
+    store_mod = sys.modules[next(m for m in sys.modules if m.endswith("sealish.store"))]
     path = tmp_path / "old" / "deployment.db"
     path.parent.mkdir()
     db = sqlite3.connect(path)
@@ -1600,11 +1605,11 @@ def test_conversation_and_message_pages(env, monkeypatch, capsys):
 def test_openapi_spec_is_current_and_bound():
     """docs/openapi.json is generated from openapi.py, and every route's handler exists in the server."""
     import importlib.util
-    spec = importlib.util.spec_from_file_location("izmir_openapi_tool", PLUGIN_DIR / "tools" / "openapi.py")
+    spec = importlib.util.spec_from_file_location("sealish_openapi_tool", PLUGIN_DIR / "tools" / "openapi.py")
     tool = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(tool)
     assert (PLUGIN_DIR / "docs" / "openapi.json").read_text() == tool.render(), "run: python tools/openapi.py"
-    server = sys.modules[next(m for m in sys.modules if m.endswith("izmir.server"))]
+    server = sys.modules[next(m for m in sys.modules if m.endswith("sealish.server"))]
     for route in server.ROUTES:
         owner = server.ProfileApi if route.path.startswith("/v1/p/") else server.Hub
         assert hasattr(owner, route.handler), f"{route.method} {route.path}: no handler {route.handler}"
@@ -1628,7 +1633,7 @@ def test_responses_match_the_openapi_schemas(env, monkeypatch, capsys):
         try:
             async with httpx.AsyncClient(base_url=f"https://127.0.0.1:{adapter.port}", timeout=10, verify=False) as http:
                 check("Health", (await http.get("/v1/health")).json())
-                bad = await http.post("/v1/pair", json={"epk": "x", "box": "y"}, headers={"X-Izmir-Protocol": "1"})
+                bad = await http.post("/v1/pair", json={"epk": "x", "box": "y"}, headers={"X-SSMP-Protocol": "1"})
                 check("Error", bad.json())
                 app = await _paired(http, adapter, text)
                 check("Profiles", (await http.get("/v1/profiles")).json())
@@ -1646,7 +1651,7 @@ def test_responses_match_the_openapi_schemas(env, monkeypatch, capsys):
                 check("ConversationPage", (await http.get("/v1/p/default/conversations")).json())
                 check("MessagePage", (await http.get(f"/v1/p/default/conversations/{conv}/messages")).json())
                 check("Deleted", (await http.delete(f"/v1/p/default/conversations/{conv}")).json())
-                check("Error", (await http.get("/v1/p/default/commands", headers={"X-Izmir-Protocol": "0"})).json())
+                check("Error", (await http.get("/v1/p/default/commands", headers={"X-SSMP-Protocol": "0"})).json())
         finally:
             await adapter.disconnect()
 
@@ -1656,32 +1661,32 @@ def test_responses_match_the_openapi_schemas(env, monkeypatch, capsys):
 def _load_purge():
     """The plugin's purge.py on its own (standard library only)."""
     import importlib.util
-    spec = importlib.util.spec_from_file_location("izmir_purge_test", PLUGIN_DIR / "purge.py")
+    spec = importlib.util.spec_from_file_location("sealish_purge_test", PLUGIN_DIR / "purge.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
 def _purge_home(tmp_path):
-    """A Hermes root with Izmir data in the main home and two profiles, plus files purge must never touch."""
+    """A Hermes root with Sealish data in the main home and two profiles, plus files purge must never touch."""
     root = tmp_path / "hermes"
     for home in (root, root / "profiles" / "work", root / "profiles" / "home"):
-        (home / "plugin-data" / "izmir").mkdir(parents=True)
-        (home / "plugin-data" / "izmir" / "chats.db").write_bytes(b"x")
+        (home / "plugin-data" / "sealish").mkdir(parents=True)
+        (home / "plugin-data" / "sealish" / "chats.db").write_bytes(b"x")
         (home / "plugin-data" / "other-plugin").mkdir(parents=True)
         (home / "plugin-data" / "other-plugin" / "keep.json").write_text("{}")
-        (home / ".env").write_text("IZMIR_ENABLED=false\nOTHER=1\n")
+        (home / ".env").write_text("SEALISH_ENABLED=false\nOTHER=1\n")
     (root / "state.db").write_bytes(b"hermes")
     return root
 
 
 def test_purge_refuses_while_in_use_and_asks_twice(tmp_path, capsys):
-    """purge refuses while Izmir is served or listening, changes nothing on a dry run or a wrong answer, and then
-    deletes only Izmir's data folders."""
+    """purge refuses while Sealish is served or listening, changes nothing on a dry run or a wrong answer, and then
+    deletes only Sealish's data folders."""
     purge = _load_purge()
     root = _purge_home(tmp_path)
-    izmir_dirs = [root / "plugin-data" / "izmir", root / "profiles" / "work" / "plugin-data" / "izmir",
-                  root / "profiles" / "home" / "plugin-data" / "izmir"]
+    sealish_dirs = [root / "plugin-data" / "sealish", root / "profiles" / "work" / "plugin-data" / "sealish",
+                  root / "profiles" / "home" / "plugin-data" / "sealish"]
 
     def answers(*replies):
         """An ask() that gives these replies in turn."""
@@ -1689,15 +1694,15 @@ def test_purge_refuses_while_in_use_and_asks_twice(tmp_path, capsys):
         return lambda _q: next(it)
 
     # Still served: an enabled profile, or a profile linked to the shared install.
-    (root / "profiles" / "work" / ".env").write_text("IZMIR_ENABLED=true\n")
+    (root / "profiles" / "work" / ".env").write_text("SEALISH_ENABLED=true\n")
     with pytest.raises(SystemExit, match="work"):
         purge.run({"HERMES_HOME": str(root)}, None, ask=answers(), interactive=True)
-    (root / "profiles" / "work" / ".env").write_text("IZMIR_ENABLED=false\nOTHER=1\n")
+    (root / "profiles" / "work" / ".env").write_text("SEALISH_ENABLED=false\nOTHER=1\n")
     (root / "profiles" / "home" / "plugins").mkdir()
-    (root / "profiles" / "home" / "plugins" / "izmir").symlink_to(root)
+    (root / "profiles" / "home" / "plugins" / "sealish").symlink_to(root)
     with pytest.raises(SystemExit, match="home"):
         purge.run({"HERMES_HOME": str(root)}, None, ask=answers(), interactive=True)
-    (root / "profiles" / "home" / "plugins" / "izmir").unlink()
+    (root / "profiles" / "home" / "plugins" / "sealish").unlink()
 
     # Still listening on its port.
     import socket
@@ -1714,7 +1719,7 @@ def test_purge_refuses_while_in_use_and_asks_twice(tmp_path, capsys):
     outside = tmp_path / "outside"
     outside.mkdir()
     (outside / "precious").write_text("keep")
-    real = root / "profiles" / "home" / "plugin-data" / "izmir"
+    real = root / "profiles" / "home" / "plugin-data" / "sealish"
     real.rename(tmp_path / "moved")
     real.symlink_to(outside)
     with pytest.raises(SystemExit, match="link"):
@@ -1728,12 +1733,12 @@ def test_purge_refuses_while_in_use_and_asks_twice(tmp_path, capsys):
     with pytest.raises(SystemExit, match="terminal"):
         purge.run({"HERMES_HOME": str(root)}, None, ask=answers(), interactive=False)
     assert purge.run({"HERMES_HOME": str(root)}, None, ask=answers("purge"), interactive=True) == 0
-    assert purge.run({"HERMES_HOME": str(root)}, None, ask=answers("purge izmir", "yes"), interactive=True) == 0
-    assert all(d.exists() for d in izmir_dirs)
+    assert purge.run({"HERMES_HOME": str(root)}, None, ask=answers("purge sealish", "yes"), interactive=True) == 0
+    assert all(d.exists() for d in sealish_dirs)
 
-    # Both phrases: only Izmir's folders go.
-    assert purge.run({"HERMES_HOME": str(root)}, None, ask=answers("purge izmir", "delete 3 folders"), interactive=True) == 3
-    assert not any(d.exists() for d in izmir_dirs)
+    # Both phrases: only Sealish's folders go.
+    assert purge.run({"HERMES_HOME": str(root)}, None, ask=answers("purge sealish", "delete 3 folders"), interactive=True) == 3
+    assert not any(d.exists() for d in sealish_dirs)
     assert (root / "state.db").read_bytes() == b"hermes"
     for home in (root, root / "profiles" / "work", root / "profiles" / "home"):
         assert (home / "plugin-data" / "other-plugin" / "keep.json").exists()
@@ -1746,7 +1751,7 @@ def test_purge_verifies_the_folders_are_gone(tmp_path, monkeypatch):
     """A folder that is still there after deleting (or fails to delete) is reported, not counted as purged."""
     purge = _load_purge()
     root = _purge_home(tmp_path)
-    kept = root / "profiles" / "work" / "plugin-data" / "izmir"
+    kept = root / "profiles" / "work" / "plugin-data" / "sealish"
     real_rmtree = purge.shutil.rmtree
 
     def flaky(path, *args, **kwargs):
@@ -1755,11 +1760,11 @@ def test_purge_verifies_the_folders_are_gone(tmp_path, monkeypatch):
             real_rmtree(path, *args, **kwargs)
 
     monkeypatch.setattr(purge.shutil, "rmtree", flaky)
-    answers = iter(["purge izmir", "delete 3 folders"])
+    answers = iter(["purge sealish", "delete 3 folders"])
     with pytest.raises(SystemExit, match="purged 2 of 3") as err:
         purge.run({"HERMES_HOME": str(root)}, None, ask=lambda _q: next(answers), interactive=True)
     assert str(kept) in str(err.value) and "still there" in str(err.value)
-    assert kept.exists() and not (root / "plugin-data" / "izmir").exists()
+    assert kept.exists() and not (root / "plugin-data" / "sealish").exists()
 
 def test_purge_needs_a_real_hermes_home(tmp_path):
     """purge finds Hermes only through HERMES_HOME, and only when it is an existing Hermes home."""
@@ -1779,30 +1784,30 @@ def test_purge_needs_a_real_hermes_home(tmp_path):
 
 
 def test_purge_command_is_wired(env, capsys):
-    """`hermes izmir purge --dry-run` runs through the CLI and changes nothing."""
+    """`hermes sealish purge --dry-run` runs through the CLI and changes nothing."""
     registry, manager, tmp_path = env
-    _cli(manager, izmir_cmd="pair")  # creates the shared data folder
-    # A free port: another Izmir may answer on the default one on this machine (e.g. an app's test gateway).
+    _cli(manager, sealish_cmd="pair")  # creates the shared data folder
+    # A free port: another Sealish may answer on the default one on this machine (e.g. an app's test gateway).
     from importlib import import_module
     import socket
-    package = manager._cli_commands["izmir"]["handler_fn"].__module__.rsplit(".", 1)[0]
+    package = manager._cli_commands["sealish"]["handler_fn"].__module__.rsplit(".", 1)[0]
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         free_port = probe.getsockname()[1]
     import_module(f"{package}.store").save_shared_config("127.0.0.1", free_port)
     capsys.readouterr()
-    _cli(manager, izmir_cmd="purge", dry_run=True)
+    _cli(manager, sealish_cmd="purge", dry_run=True)
     out = capsys.readouterr().out
-    assert "Dry run: nothing was deleted." in out and "plugin-data/izmir" in out
-    assert (tmp_path / "home" / "plugin-data" / "izmir").is_dir()
+    assert "Dry run: nothing was deleted." in out and "plugin-data/sealish" in out
+    assert (tmp_path / "home" / "plugin-data" / "sealish").is_dir()
 
 
 def test_rotate_keys_takes_relock_as_a_parameter_that_is_off_by_default(env):
-    """`hermes izmir rotate-keys` re-locks only with `--relock`; there is no `relock` command of its own, and
+    """`hermes sealish rotate-keys` re-locks only with `--relock`; there is no `relock` command of its own, and
     `revoke` takes no such parameter (a revoke changes no key)."""
     import argparse
     registry, manager, _ = env
-    cli = sys.modules[manager._cli_commands["izmir"]["handler_fn"].__module__.rsplit(".", 1)[0] + ".cli"]
+    cli = sys.modules[manager._cli_commands["sealish"]["handler_fn"].__module__.rsplit(".", 1)[0] + ".cli"]
     parser = argparse.ArgumentParser()
     cli.setup(parser)
     assert parser.parse_args(["rotate-keys"]).relock is False
@@ -1815,8 +1820,8 @@ def test_rotate_keys_takes_relock_as_a_parameter_that_is_off_by_default(env):
 def test_profile_choice_takes_numbers_or_names_and_skips_non_profiles(tmp_path):
     """The setup question accepts numbers and names, rejects unknown parts; folders like .deleted are not profiles."""
     import importlib
-    cli = sys.modules[next(m for m in sys.modules if m.endswith("izmir.cli"))] if any(
-        m.endswith("izmir.cli") for m in sys.modules) else None
+    cli = sys.modules[next(m for m in sys.modules if m.endswith("sealish.cli"))] if any(
+        m.endswith("sealish.cli") for m in sys.modules) else None
     if cli is None:
         pytest.skip("plugin not loaded in this run")
     names = ["default", "devchat_profile", "localhermes", "serkan_hermes"]
@@ -1827,7 +1832,7 @@ def test_profile_choice_takes_numbers_or_names_and_skips_non_profiles(tmp_path):
     assert cli.choose_profiles("9", names) is None and cli.choose_profiles("nope", names) is None
     purge = _load_purge()
     root = _purge_home(tmp_path)
-    (root / "profiles" / ".deleted" / "plugin-data" / "izmir").mkdir(parents=True)
+    (root / "profiles" / ".deleted" / "plugin-data" / "sealish").mkdir(parents=True)
     assert ".deleted" not in [name for name, _ in purge.homes(root)]
     assert all(".deleted" not in str(path) for _, path in purge.targets(root))
 
@@ -1835,7 +1840,7 @@ def test_profile_choice_takes_numbers_or_names_and_skips_non_profiles(tmp_path):
 def test_each_database_has_only_its_own_tables(tmp_path, env):
     """deployment.db holds device tables, chats.db chat tables; tables of the other kind are dropped only if empty."""
     import sqlite3
-    store_mod = sys.modules[next(m for m in sys.modules if m.endswith("izmir.store"))]
+    store_mod = sys.modules[next(m for m in sys.modules if m.endswith("sealish.store"))]
     tables = lambda db: {r[0] for r in sqlite3.connect(db).execute("SELECT name FROM sqlite_master WHERE type='table' "
                                                                     "AND name NOT LIKE 'sqlite_%'")}
     shared = tmp_path / "shared"
@@ -1867,19 +1872,22 @@ def test_https_proxy_route(env, monkeypatch, capsys):
     """Setup's proxy route (e.g. Cloudflare Tunnel): saved, shown, flagged in the QR, and asked again on re-runs."""
     _, manager, _tmp = env
     from importlib import import_module
-    package = manager._cli_commands["izmir"]["handler_fn"].__module__.rsplit(".", 1)[0]
+    package = manager._cli_commands["sealish"]["handler_fn"].__module__.rsplit(".", 1)[0]
     store, crypto, cli = (import_module(f"{package}.{m}") for m in ("store", "crypto", "cli"))
+    # No Tailscale on this machine here: setup then asks no notifications question (tests/notifications covers it).
+    monkeypatch.setattr(import_module(f"{package}.notifications.settings"), "tailscale_name",
+                        lambda: ("", "Tailscale is not installed on this machine"))
     # Without the flag the QR is as before (no flags byte); with it, the app is told to check a public certificate.
     plain = App(None, crypto).parse(_pair_code(manager, capsys))
     assert plain["f"] == crypto.QR_POST_QUANTUM  # only the post-quantum fingerprint, which every QR carries
-    _cli(manager, izmir_cmd="setup", port=None, host=None, name="", yes=False, app_address="izmir.example.com:443",
+    _cli(manager, sealish_cmd="setup", port=None, host=None, name="", yes=False, app_address="sealish.example.com:443",
          tls_proxy=True)
     out = capsys.readouterr().out
     assert store.load_shared_config()["tls_proxy"] is True and "pair again" in out
-    assert "originServerName: izmir" in out and "hostname: izmir.example.com" in out and "tls.pem" in out
+    assert "originServerName: sealish" in out and "hostname: sealish.example.com" in out and "tls.pem" in out
     parsed = App(None, crypto).parse(_pair_code(manager, capsys))
-    assert parsed["f"] == crypto.QR_TLS_PROXY | crypto.QR_POST_QUANTUM and parsed["a"] == "izmir.example.com:443" and len(parsed["t"]) == 32
-    _cli(manager, izmir_cmd="status")
+    assert parsed["f"] == crypto.QR_TLS_PROXY | crypto.QR_POST_QUANTUM and parsed["a"] == "sealish.example.com:443" and len(parsed["t"]) == 32
+    _cli(manager, sealish_cmd="status")
     assert "public certificate" in capsys.readouterr().out
     # A flag this protocol does not define is refused (an app must not guess how to trust the server).
     text = crypto.pairing_text("h:1", "ABCD-EFGH", crypto.public_bytes(ec.generate_private_key(ec.SECP256R1())), b"\0" * 32, 1)
@@ -1904,10 +1912,10 @@ def test_https_proxy_route(env, monkeypatch, capsys):
 
 
 def test_setup_routes(env, monkeypatch, capsys):
-    """The three routes: where Izmir listens, the suggested address, how apps trust it, and the address check."""
+    """The three routes: where Sealish listens, the suggested address, how apps trust it, and the address check."""
     _, manager, _tmp = env
     from importlib import import_module
-    package = manager._cli_commands["izmir"]["handler_fn"].__module__.rsplit(".", 1)[0]
+    package = manager._cli_commands["sealish"]["handler_fn"].__module__.rsplit(".", 1)[0]
     store, cli = (import_module(f"{package}.{m}") for m in ("store", "cli"))
     monkeypatch.setattr(cli, "_profiles", lambda: [("default", True)])
     monkeypatch.setattr(cli, "lan_ip", lambda: "192.168.1.20")
@@ -1960,8 +1968,8 @@ def test_setup_routes(env, monkeypatch, capsys):
     out, _ = run("", "", "y", "")  # on the host again, the same address gets the note; kept
     assert "Hermes runs in a container" not in out and "192.168.1.30 is not this machine's address" in out
     # 3) HTTPS proxy: 127.0.0.1, port 443 added, public certificate, re-pairing said.
-    out, shared = run("3", "izmir.example.com", "")
-    assert shared == {"host": "127.0.0.1", "port": 8790, "app_address": "izmir.example.com:443", "tls_proxy": True, "allow_ecc_only_phones": True}
+    out, shared = run("3", "sealish.example.com", "")
+    assert shared == {"host": "127.0.0.1", "port": 8790, "app_address": "sealish.example.com:443", "tls_proxy": True, "allow_ecc_only_phones": True}
     assert "public certificate authorities" in out and "must pair again" in out and "originServerName" in out
 
 
@@ -1969,21 +1977,21 @@ def test_address_helpers_on_this_machine(env):
     """The real checks behind the address note: what belongs to this machine, and its LAN IP."""
     _, manager, _ = env
     from importlib import import_module
-    package = manager._cli_commands["izmir"]["handler_fn"].__module__.rsplit(".", 1)[0]
+    package = manager._cli_commands["sealish"]["handler_fn"].__module__.rsplit(".", 1)[0]
     namespace = vars(import_module(f"{package}.cli"))  # the plugin's own cli module, as Hermes loaded it
     assert namespace["this_machine"]("127.0.0.1") == ["127.0.0.1"]
     assert namespace["this_machine"]("192.0.2.1") == []  # a documentation address: never a machine's own
     assert namespace["this_machine"]("no-such-host.invalid") is None
     ip = namespace["lan_ip"]()
     assert ip == "" or (namespace["this_machine"](ip) == [ip] and not ip.startswith("127."))
-    assert namespace["address_warning"]("3", "izmir.example.com:443") is None
+    assert namespace["address_warning"]("3", "sealish.example.com:443") is None
     assert namespace["in_container"]() is False  # tests run on the host
     assert namespace["address_warning"]("2", "192.0.2.1:8790").startswith("192.0.2.1 is not this machine's")
 
 
 def test_hermes_plugin_scan_allows_install(tmp_path):
     """Hermes scans a community plugin on install and update; a HIGH finding (e.g. `curl … | sh` in a doc) blocks
-    it. Izmir's published files must scan as safe."""
+    it. Sealish's published files must scan as safe."""
     import shutil
     import subprocess
     try:
@@ -1994,7 +2002,7 @@ def test_hermes_plugin_scan_allows_install(tmp_path):
     for name in filter(None, listed.stdout.decode().split("\0")):  # what `hermes plugins install` fetches
         (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(PLUGIN_DIR / name, tmp_path / name)
-    result = scan_plugin(tmp_path, source="https://github.com/serkanmulayim/izmir.git")
+    result = scan_plugin(tmp_path, source="https://github.com/serkanmulayim/sealish.git")
     blocking = [(f.severity, f.file, f.line) for f in result.findings if f.severity in ("high", "critical")]
     assert result.verdict == "safe" and not blocking, blocking
     assert should_allow_plugin_install(result, force=False)[0] is True
@@ -2011,20 +2019,20 @@ def test_pairing_qr_is_drawn_without_libraries():
     checked module for module against the qrcode library)."""
     import hashlib
     import importlib.util
-    spec = importlib.util.spec_from_file_location("izmir_qr_test", PLUGIN_DIR / "qr.py")
+    spec = importlib.util.spec_from_file_location("sealish_qr_test", PLUGIN_DIR / "qr.py")
     qr = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(qr)
-    grid = qr.encode("izmir1.ETE5Mi4xNjguMS4zMDo4NzkwQUJDRC1FRkdIA6YvBI82c1mAnC1GwgSdfXvyaMPAc8RydTyxiiSorSCxyMnKy8zNzs_"
+    grid = qr.encode("ssmp1.ETE5Mi4xNjguMS4zMDo4NzkwQUJDRC1FRkdIA6YvBI82c1mAnC1GwgSdfXvyaMPAc8RydTyxiiSorSCxyMnKy8zNzs_"
                      "Q0dLT1NXW19jZ2tvc3d7f4OHi4-Tl5uc")
     bits = "".join("1" if c else "0" for row in grid for c in row)
     assert len(grid) == 41  # version 6: a whole pairing text stays small
-    assert hashlib.sha256(bits.encode()).hexdigest() == "ea1955133339364c22f09fd0f6eb20cc005a17077b131658fe33e4881c2e7a79"
-    lines = qr.terminal("hello izmir").splitlines()
+    assert hashlib.sha256(bits.encode()).hexdigest() == "bc9df1a96d3d54db76ab852c4c4e9bc097028704d164f555c15d20bc2785d71c"
+    lines = qr.terminal("hello ssmp").splitlines()
     assert len(lines) == (21 + 4 + 1) // 2 and all(line.endswith("\x1b[0m") for line in lines)
 
 
 def test_https_works_when_ssl_is_replaced_by_truststore(env, monkeypatch):
-    """Hermes injects truststore into ssl (on macOS its contexts fail server handshakes); Izmir must still serve."""
+    """Hermes injects truststore into ssl (on macOS its contexts fail server handshakes); Sealish must still serve."""
     truststore = pytest.importorskip("truststore")
     registry, _manager, _tmp = env
     adapter = _adapter(registry, monkeypatch, [])
@@ -2040,7 +2048,7 @@ def test_https_works_when_ssl_is_replaced_by_truststore(env, monkeypatch):
         try:
             assert adapter._hub.tls_problem is None  # the start-up self-check passed
             async with httpx.AsyncClient(base_url=f"https://127.0.0.1:{adapter.port}", timeout=10, verify=False) as http:
-                assert (await http.get("/v1/health")).json()["server"] == "izmir"
+                assert (await http.get("/v1/health")).json()["server"] == "ssmp"
         finally:
             await adapter.disconnect()
 
@@ -2048,13 +2056,13 @@ def test_https_works_when_ssl_is_replaced_by_truststore(env, monkeypatch):
 
 
 def test_https_is_tls_1_3_only(env, monkeypatch):
-    """Izmir's HTTPS answers TLS 1.3 and refuses a client that offers at most TLS 1.2."""
+    """Sealish's HTTPS answers TLS 1.3 and refuses a client that offers at most TLS 1.2."""
     import ssl
     registry, _manager, _tmp = env
     adapter = _adapter(registry, monkeypatch, [])
 
     async def handshake(highest) -> str:
-        """The TLS version of one connection to Izmir by a client whose highest version is ``highest``."""
+        """The TLS version of one connection to Sealish by a client whose highest version is ``highest``."""
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         context.check_hostname, context.verify_mode = False, ssl.CERT_NONE
         context.maximum_version = highest
@@ -2075,8 +2083,8 @@ def test_https_is_tls_1_3_only(env, monkeypatch):
     asyncio.run(flow())
 
 
-def _cert_file(path: Path, name: str = "izmir") -> Path:
-    """A self-signed certificate with its key, as Izmir keeps it (tls.pem), for test servers."""
+def _cert_file(path: Path, name: str = "sealish") -> Path:
+    """A self-signed certificate with its key, as Sealish keeps it (tls.pem), for test servers."""
     from datetime import datetime, timedelta, timezone
     from cryptography import x509
     from cryptography.hazmat.primitives import hashes, serialization
@@ -2113,14 +2121,14 @@ async def _tls_server(cert: Path, answer: Optional[bytes]):
 
 
 def test_https_self_check_names_each_failure(tmp_path):
-    """The self-check passes only for Izmir's own certificate and a real health answer; each failure is named."""
+    """The self-check passes only for Sealish's own certificate and a real health answer; each failure is named."""
     import importlib.util
-    spec = importlib.util.spec_from_file_location("izmir_crypto_selfcheck",
+    spec = importlib.util.spec_from_file_location("sealish_crypto_selfcheck",
                                                   Path(__file__).resolve().parents[1] / "crypto.py")
     crypto = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(crypto)
     ours, other = _cert_file(tmp_path / "ours.pem"), _cert_file(tmp_path / "other.pem")
-    health = b'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{"server": "izmir"}'
+    health = b'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{"server": "ssmp"}'
 
     async def check(cert: Path, answer: Optional[bytes], expected: Optional[str], trust: Path = ours):
         """Start a server with ``cert`` and ``answer``; the self-check (trusting ``trust``) must report ``expected``."""
@@ -2136,10 +2144,10 @@ def test_https_self_check_names_each_failure(tmp_path):
             assert problem and expected in problem, problem
 
     async def flow():
-        await check(ours, health, None)  # Izmir itself: passes
-        await check(other, health, "not Izmir's")  # another server on the port
+        await check(ours, health, None)  # Sealish itself: passes
+        await check(other, health, "not Sealish's")  # another server on the port
         await check(ours, None, "closed the connection")  # handshake passes, then dropped (the macOS case)
-        await check(ours, b"HTTP/1.1 404 Not Found\r\n\r\n", "unexpected answer")  # not Izmir's health
+        await check(ours, b"HTTP/1.1 404 Not Found\r\n\r\n", "unexpected answer")  # not Sealish's health
         await check(ours, health, "cannot be read", trust=tmp_path / "missing.pem")  # no certificate file
         # Nothing listening at all.
         import socket
@@ -2153,12 +2161,12 @@ def test_https_self_check_names_each_failure(tmp_path):
 
 
 def test_self_check_at_start_and_in_status(env, monkeypatch, capsys, caplog):
-    """The gateway logs the start-up self-check; a failure is logged as an error and Izmir keeps serving;
+    """The gateway logs the start-up self-check; a failure is logged as an error and Sealish keeps serving;
     `status` runs the check live."""
     import logging
     registry, manager, _tmp = env
     from importlib import import_module
-    package = manager._cli_commands["izmir"]["handler_fn"].__module__.rsplit(".", 1)[0]
+    package = manager._cli_commands["sealish"]["handler_fn"].__module__.rsplit(".", 1)[0]
     store = import_module(f"{package}.store")
     adapter = _adapter(registry, monkeypatch, [])
     caplog.set_level(logging.INFO)
@@ -2170,17 +2178,17 @@ def test_self_check_at_start_and_in_status(env, monkeypatch, capsys, caplog):
             assert "HTTPS self-check passed" in caplog.text
             shared = store.load_shared_config()
             store.save_shared_config(shared["host"], adapter.port)  # status checks the configured port
-            await asyncio.to_thread(_cli, manager, izmir_cmd="status")
+            await asyncio.to_thread(_cli, manager, sealish_cmd="status")
             assert "HTTPS self-check: passed" in capsys.readouterr().out
         finally:
             await adapter.disconnect()
         # Nothing listens any more: status says so and how to fix it.
-        await asyncio.to_thread(_cli, manager, izmir_cmd="status")
+        await asyncio.to_thread(_cli, manager, sealish_cmd="status")
         out = capsys.readouterr().out
         assert "HTTPS self-check: failed: nothing answers" in out and "hermes gateway restart" in out
 
     asyncio.run(flow())
-    # A failing check is an error in the log, and Izmir still serves.
+    # A failing check is an error in the log, and Sealish still serves.
     monkeypatch.setattr(_crypto(adapter), "https_self_check", lambda *a, **k: _async_value("TLS is broken"))
     adapter = _adapter(registry, monkeypatch, [])
 
@@ -2212,7 +2220,7 @@ def test_self_check_catches_the_replaced_ssl_bug(env, monkeypatch):
     adapter = _adapter(registry, monkeypatch, [])
 
     def old_tls_context(self):
-        """Izmir's server context before the fix: whatever class ssl.SSLContext currently is."""
+        """Sealish's server context before the fix: whatever class ssl.SSLContext currently is."""
         context = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
         context.load_cert_chain(self.tls_path)
         return context
@@ -2251,7 +2259,7 @@ def _schema_check(name: str, value) -> None:
 
 
 def test_post_quantum_qr_keys_and_status(env, monkeypatch, capsys):
-    """There is no setting: every pairing QR carries the fingerprint of Izmir's two post-quantum keys next to the
+    """There is no setting: every pairing QR carries the fingerprint of Sealish's two post-quantum keys next to the
     P-256 key and the certificate hash, the keys are served, and status says so."""
     import importlib.util
     registry, manager, tmp_path = env
@@ -2261,11 +2269,11 @@ def test_post_quantum_qr_keys_and_status(env, monkeypatch, capsys):
     folder = store.deployment_dir()
     assert "post_quantum" not in (folder / "config.json").read_text()  # nothing is saved about it
     assert not (folder / "server_mlkem.key").exists()  # the keys are made on first use, not before
-    _cli(manager, izmir_cmd="status")
+    _cli(manager, sealish_cmd="status")
     assert "Post-quantum:     on for every phone that supports it" in capsys.readouterr().out
-    _cli(manager, izmir_cmd="pair")
+    _cli(manager, sealish_cmd="pair")
     out = capsys.readouterr().out
-    text = next(l.strip() for l in out.splitlines() if l.strip().startswith("izmir1."))
+    text = next(l.strip() for l in out.splitlines() if l.strip().startswith("ssmp1."))
     assert "pair in post-quantum mode. Others pair with P-256 only, without post-quantum protection" in out
     on = crypto.parse_pairing(text)
     assert on["f"] == crypto.QR_POST_QUANTUM and len(on["q"]) == 48 and len(on["k"]) == 65 and len(on["t"]) == 32
@@ -2274,7 +2282,7 @@ def test_post_quantum_qr_keys_and_status(env, monkeypatch, capsys):
         assert (folder / name).stat().st_mode & 0o777 == 0o600
 
     # The QR stays small: under 64 terminal columns for a 30-character address, also with a passphrase.
-    spec = importlib.util.spec_from_file_location("izmir_qr_pq_test", PLUGIN_DIR / "qr.py")
+    spec = importlib.util.spec_from_file_location("sealish_qr_pq_test", PLUGIN_DIR / "qr.py")
     qr = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(qr)
     import re
@@ -2297,7 +2305,7 @@ def test_post_quantum_qr_keys_and_status(env, monkeypatch, capsys):
                 assert health["post_quantum"] is True
                 _schema_check("Health", health)
                 assert (await http.get("/v1/pq-keys")).json()["error"]["code"] == "bad_protocol"
-                keys = (await http.get("/v1/pq-keys", headers={"X-Izmir-Protocol": "1"})).json()
+                keys = (await http.get("/v1/pq-keys", headers={"X-SSMP-Protocol": "1"})).json()
                 _schema_check("PqKeys", keys)
                 kem, dsa = crypto.b64d(keys["kem"]), crypto.b64d(keys["dsa"])
                 assert (len(kem), len(dsa)) == (1568, 2592) and crypto.pq_fingerprint(kem, dsa) == on["q"]
@@ -2315,12 +2323,12 @@ def test_hermes_without_post_quantum_algorithms_works_as_before(env, monkeypatch
     crypto = _crypto(adapter)
     capable_text = _pair_code(manager, capsys)  # a code from before, with the fingerprint
     monkeypatch.setattr(crypto, "pq_available", lambda: False)
-    _cli(manager, izmir_cmd="status")
+    _cli(manager, sealish_cmd="status")
     out = capsys.readouterr().out
     assert "Post-quantum:     not available, every phone pairs with P-256" in out and "OpenSSL 3.5" in out
-    _cli(manager, izmir_cmd="pair")
+    _cli(manager, sealish_cmd="pair")
     out = capsys.readouterr().out
-    text = next(l.strip() for l in out.splitlines() if l.strip().startswith("izmir1."))
+    text = next(l.strip() for l in out.splitlines() if l.strip().startswith("ssmp1."))
     assert "Every phone pairs with P-256" in out
     plain = crypto.parse_pairing(text)
     assert plain["f"] == 0 and plain["q"] is None  # exactly the code from before post-quantum existed
@@ -2335,7 +2343,7 @@ def test_hermes_without_post_quantum_algorithms_works_as_before(env, monkeypatch
                     httpx.AsyncClient(base_url=base, timeout=10, verify=False) as h2, \
                     httpx.AsyncClient(base_url=base, timeout=10, verify=False) as h3:
                 assert (await h1.get("/v1/health")).json()["post_quantum"] is False
-                gone = await h1.get("/v1/pq-keys", headers={"X-Izmir-Protocol": "1"})
+                gone = await h1.get("/v1/pq-keys", headers={"X-SSMP-Protocol": "1"})
                 assert gone.status_code == 404 and gone.json()["error"]["code"] == "pq_unavailable"
                 # A phone that could do post-quantum and an older one both pair with P-256 and chat.
                 new, old = App(h1, crypto, caps=list(crypto.PQ_CAPS)), App(h2, crypto)
@@ -2399,14 +2407,14 @@ def test_post_quantum_pairing_chat_and_mixed_devices(env, monkeypatch, capsys):
                     assert r.status_code == 200
                     assert await reader.download("default", file_id, key) == b"file bytes " * 7000
                 # A key rotation reaches both kinds of device through /v1/keys.
-                _cli(manager, izmir_cmd="rotate-keys", relock=False)
+                _cli(manager, sealish_cmd="rotate-keys", relock=False)
                 for app in (new, old):
                     await app.refresh_keys()
                     assert len(app.keks) == 2
                 assert (await new.send("default", conv, "after rotation")).status_code == 200
                 last = [e for e in (await old.sync("default"))["events"] if e["kind"] == "message"][-1]
                 assert last["data"]["body"]["text"] == "after rotation"
-                # Signed health, as apps call it: says that this Izmir pairs in post-quantum mode.
+                # Signed health, as apps call it: says that this Sealish pairs in post-quantum mode.
                 assert (await h1.get("/v1/health")).json()["post_quantum"] is True
                 assert (await h3.get("/v1/health")).json()["post_quantum"] is True  # the app can say: pair again
                 new.send_pq_signature = False
@@ -2418,7 +2426,7 @@ def test_post_quantum_pairing_chat_and_mixed_devices(env, monkeypatch, capsys):
 
     asyncio.run(flow())
     capsys.readouterr()
-    _cli(manager, izmir_cmd="devices")
+    _cli(manager, sealish_cmd="devices")
     out = capsys.readouterr().out
     listing, warning = out.split("Warning:")
     rows = {line.split()[1]: line for line in listing.splitlines() if line.strip()}
@@ -2503,23 +2511,23 @@ def test_post_quantum_is_never_downgraded(env, monkeypatch, capsys):
                     """Signature headers for GET /v1/profiles: optionally without or with a wrong part."""
                     stamp, nonce = str(int(time.time())), c.b64e(os.urandom(16))
                     text_ = (text_fn or c.pq_request_string)("GET", "/v1/profiles", stamp, nonce, b"")
-                    h = {"X-Izmir-Protocol": "1", "X-Izmir-Device": device or app.device_id, "X-Izmir-Time": stamp,
-                         "X-Izmir-Nonce": nonce,
-                         "X-Izmir-Signature": c.ecdsa_sign(app.sign_key if ecdsa else ec.generate_private_key(
+                    h = {"X-SSMP-Protocol": "1", "X-SSMP-Device": device or app.device_id, "X-SSMP-Time": stamp,
+                         "X-SSMP-Nonce": nonce,
+                         "X-SSMP-Signature": c.ecdsa_sign(app.sign_key if ecdsa else ec.generate_private_key(
                              ec.SECP256R1()), text_)}
                     if pq:
-                        h["X-Izmir-Signature-PQ"] = c.mldsa_sign(dsa_key or app.dsa_key, text_)
+                        h["X-SSMP-Signature-PQ"] = c.mldsa_sign(dsa_key or app.dsa_key, text_)
                     return h
 
                 def both_ok(r, h) -> bool:
-                    """True when the answer carries both of Izmir's signatures over the izmir/v2 string."""
-                    answer = c.pq_response_string(h["X-Izmir-Nonce"], r.status_code, r.content)
-                    return (c.ecdsa_ok(app.server_key, answer, r.headers.get("X-Izmir-Signature", ""))
-                            and c.mldsa_ok(app.server_dsa, answer, r.headers.get("X-Izmir-Signature-PQ", "")))
+                    """True when the answer carries both of Sealish's signatures over the ssmp/v2 string."""
+                    answer = c.pq_response_string(h["X-SSMP-Nonce"], r.status_code, r.content)
+                    return (c.ecdsa_ok(app.server_key, answer, r.headers.get("X-SSMP-Signature", ""))
+                            and c.mldsa_ok(app.server_dsa, answer, r.headers.get("X-SSMP-Signature-PQ", "")))
 
                 def unsigned(r) -> bool:
-                    """True when the answer carries neither of Izmir's signatures."""
-                    return "X-Izmir-Signature" not in r.headers and "X-Izmir-Signature-PQ" not in r.headers
+                    """True when the answer carries neither of Sealish's signatures."""
+                    return "X-SSMP-Signature" not in r.headers and "X-SSMP-Signature-PQ" not in r.headers
 
                 h = headers(True)
                 good = await raw.get("/v1/profiles", headers=h)
@@ -2529,7 +2537,7 @@ def test_post_quantum_is_never_downgraded(env, monkeypatch, capsys):
                     h = headers(False, text_fn)
                     r = await raw.get("/v1/profiles", headers=h)
                     assert r.status_code == 401 and r.json()["error"]["code"] == "pq_signature_required"
-                    assert unsigned(r)  # no valid request signature: Izmir signs nothing for this nonce
+                    assert unsigned(r)  # no valid request signature: Sealish signs nothing for this nonce
                 # One of the two signatures wrong, or both over the P-256 string: refused.
                 other_dsa = c.mldsa_private(os.urandom(32))
                 for h in (headers(True, dsa_key=other_dsa), headers(True, ecdsa=False), headers(True, c.request_string)):
@@ -2539,11 +2547,11 @@ def test_post_quantum_is_never_downgraded(env, monkeypatch, capsys):
                 h = headers(True, device="unknown-device")
                 r = await raw.get("/v1/profiles", headers=h)
                 assert r.json()["error"]["code"] == "unauthorized" and unsigned(r)
-                # A P-256 device is answered as before: one signature over the izmir/v1 string.
-                assert "X-Izmir-Signature-PQ" not in (await http2.get("/v1/profiles")).headers
+                # A P-256 device is answered as before: one signature over the ssmp/v1 string.
+                assert "X-SSMP-Signature-PQ" not in (await http2.get("/v1/profiles")).headers
 
                 # 4. An answer with only one signature (either one removed on the way): the app refuses it.
-                for header in ("X-Izmir-Signature-PQ", "X-Izmir-Signature"):
+                for header in ("X-SSMP-Signature-PQ", "X-SSMP-Signature"):
                     http.event_hooks["response"] = [lambda response, header=header: _strip(response, header)]
                     with pytest.raises(c.CryptoError):
                         await http.get("/v1/profiles")
@@ -2576,7 +2584,7 @@ async def _strip(response, header: str) -> None:
 
 
 def test_post_quantum_pairing_modes_cannot_be_mixed(env):
-    """A pairing box of one mode does not open in the other: different key derivation and AAD (izmir/v1, izmir/v2)."""
+    """A pairing box of one mode does not open in the other: different key derivation and AAD (ssmp/v1, ssmp/v2)."""
     import vectors
     c = vectors.load_crypto()
     v = json.loads((Path(__file__).parent / "vectors.json").read_text())
@@ -2592,7 +2600,7 @@ def test_post_quantum_pairing_modes_cannot_be_mixed(env):
                  c.pq_pair_req_aad(p["app_epk"], q["server_kem_ct"], q["kem_epk"]))
     assert c.pq_request_string("GET", "/x", "1", "n", b"") != c.request_string("GET", "/x", "1", "n", b"")
     assert c.pq_hkdf(bytes(32), "kek") != c.hkdf(bytes(32), "kek")
-    # The answer is bound to the capability list Izmir read: with another list in the AAD it does not open.
+    # The answer is bound to the capability list Sealish read: with another list in the AAD it does not open.
     aad = lambda caps: c.pq_pair_resp_aad(p["app_epk"], p["server_epk"], q["kem_ct"], q["kem_epk"], q["server_kem_ct"], caps)
     assert aad(q["caps"]) == q["resp_aad"] and q["caps"] == list(c.PQ_CAPS)
     assert c.unseal(bytes.fromhex(q["resp_key"]), c.b64d(q["resp_box"]), aad(q["caps"])).decode() == q["response"]
@@ -2639,14 +2647,14 @@ def test_rotation_leaves_stored_items_and_relock_seals_them_again(env, monkeypat
                 def status() -> str:
                     """The `status` line about the encryption keys."""
                     capsys.readouterr()
-                    _cli(manager, izmir_cmd="status")
+                    _cli(manager, sealish_cmd="status")
                     return next(l for l in capsys.readouterr().out.splitlines() if l.startswith("Encryption keys:"))
 
                 assert "1 (new and stored messages use it)" in status()
 
                 # 1. A rotation without the parameter: a new KEK, and nothing stored is touched.
                 capsys.readouterr()
-                _cli(manager, izmir_cmd="rotate-keys", relock=False)
+                _cli(manager, sealish_cmd="rotate-keys", relock=False)
                 said = capsys.readouterr().out
                 assert "Stored ones keep the key they have" in said and "rotate-keys --relock" in said, said
                 assert "encrypted again" not in said and "deleted." not in said
@@ -2695,7 +2703,7 @@ def test_rotation_leaves_stored_items_and_relock_seals_them_again(env, monkeypat
                 # 2. A rotation with --relock: a new KEK, everything stored sealed again, the older KEKs deleted.
                 with_two = (await h1.get(page)).json()["messages"]
                 capsys.readouterr()
-                _cli(manager, izmir_cmd="rotate-keys", relock=True)
+                _cli(manager, sealish_cmd="rotate-keys", relock=True)
                 said = capsys.readouterr().out
                 assert "encrypted again with the new key" in said and "2 older key(s) were deleted" in said, said
                 assert "chats.db from before this command no longer opens" in said and "were kept" not in said
@@ -2752,7 +2760,7 @@ def test_rotation_leaves_stored_items_and_relock_seals_them_again(env, monkeypat
                 # 3. Revoking a device changes no key: no new KEK, nothing stored is touched.
                 stored = [m["enc"] for m in (await h1.get(page)).json()["messages"]]
                 capsys.readouterr()
-                _cli(manager, izmir_cmd="revoke", device_id=first_pq.device_id[:8])
+                _cli(manager, sealish_cmd="revoke", device_id=first_pq.device_id[:8])
                 said = capsys.readouterr().out
                 assert "Revoked 1 device(s)" in said and "No encryption key changed" in said, said
                 assert "rotate-keys --relock" in said
@@ -2773,11 +2781,11 @@ def test_interrupted_relock_loses_nothing_and_keys_are_deleted_only_when_unused(
     A KEK that any profile's item still names (here: one that cannot be opened, then one whose KEK id cannot be
     read) is never deleted. Once nothing names it, it is deleted for good."""
     import sqlite3
-    store_mod = sys.modules[next(m for m in sys.modules if m.endswith("izmir.store"))]
+    store_mod = sys.modules[next(m for m in sys.modules if m.endswith("sealish.store"))]
     home = Path(os.environ["HERMES_HOME"])
     devices = store_mod.devices_store()
     main = store_mod.chats_store(devices.keyring)
-    work_dir = home / "profiles" / "work" / "plugin-data" / "izmir"
+    work_dir = home / "profiles" / "work" / "plugin-data" / "sealish"
     work_dir.mkdir(parents=True)
     work = store_mod.Store(work_dir / "chats.db", keyring=devices.keyring)
     try:
@@ -2890,15 +2898,15 @@ def test_setting_that_refuses_ecc_only_phones(env, monkeypatch, capsys, caplog):
     received: list = []
     adapter = _adapter(registry, monkeypatch, received)
     crypto = _crypto(adapter)
-    package = manager._cli_commands["izmir"]["handler_fn"].__module__.rsplit(".", 1)[0]
+    package = manager._cli_commands["sealish"]["handler_fn"].__module__.rsplit(".", 1)[0]
     cli, store = sys.modules[package + ".cli"], sys.modules[package + ".store"]
     pq_caps = list(crypto.PQ_CAPS)
-    setup = dict(izmir_cmd="setup", port=None, host=None, name="", app_address=None)
+    setup = dict(sealish_cmd="setup", port=None, host=None, name="", app_address=None)
 
     def status() -> str:
         """The `status` line about ECC-only phones."""
         capsys.readouterr()
-        _cli(manager, izmir_cmd="status")
+        _cli(manager, sealish_cmd="status")
         return next(l for l in capsys.readouterr().out.splitlines() if l.startswith("ECC-only phones:"))
 
     def ask(*answers) -> tuple[list, str]:
@@ -2940,7 +2948,7 @@ def test_setting_that_refuses_ecc_only_phones(env, monkeypatch, capsys, caplog):
                 for app, name in ((old_app, "Old app"), (old_phone, "Old phone"), (gone, "Gone"), (modern, "Modern")):
                     assert (await app.pair(_pair_code(manager, capsys), name)).status_code == 200
                 assert modern.pq and not old_app.pq and not old_phone.pq
-                _cli(manager, izmir_cmd="revoke", device_id=gone.device_id[:8])
+                _cli(manager, sealish_cmd="revoke", device_id=gone.device_id[:8])
                 conv = uuid.uuid4().hex
                 assert (await old_app.send("default", conv, "from the old app")).status_code == 200
                 await _wait_for(lambda: len(received) == 1)
@@ -3066,9 +3074,9 @@ def test_setting_that_refuses_ecc_only_phones(env, monkeypatch, capsys, caplog):
     monkeypatch.setattr(crypto, "pq_available", lambda: False)
     line = status()
     assert "no phone can pair now" in line and "--ecc-only-phones" in line
-    _cli(manager, izmir_cmd="pair")  # no code is made: nobody could use it
+    _cli(manager, sealish_cmd="pair")  # no code is made: nobody could use it
     out = capsys.readouterr().out
-    assert "No phone can pair now" in out and "setup --ecc-only-phones" in out and "izmir1." not in out
+    assert "No phone can pair now" in out and "setup --ecc-only-phones" in out and "ssmp1." not in out
     third = _adapter(registry, monkeypatch, [])
 
     async def broken():
@@ -3112,9 +3120,9 @@ def test_ecc_only_phones_are_refused_by_default(env, monkeypatch, capsys):
                 assert not store.ecc_only_allowed()
                 # A new P-256 pairing is refused, with the sentence for the user; the code is not used up.
                 capsys.readouterr()
-                _cli(manager, izmir_cmd="pair")
+                _cli(manager, sealish_cmd="pair")
                 out = capsys.readouterr().out
-                text = next(l.strip() for l in out.splitlines() if l.strip().startswith("izmir1."))
+                text = next(l.strip() for l in out.splitlines() if l.strip().startswith("ssmp1."))
                 assert "Only phones with post-quantum cryptography can pair" in out
                 assert "Warning: 1 paired phone(s) use elliptic-curve cryptography (P-256) only" in out
                 assert "android16" in out
@@ -3129,11 +3137,11 @@ def test_ecc_only_phones_are_refused_by_default(env, monkeypatch, capsys):
 
     asyncio.run(flow())
     capsys.readouterr()
-    _cli(manager, izmir_cmd="status")
+    _cli(manager, sealish_cmd="status")
     out = capsys.readouterr().out
     assert "ECC-only phones:  refused: only phones with post-quantum cryptography pair" in out
     assert "Warning: 1 paired phone(s)" in out and "android16" in out and "android17" not in out.split("Warning:")[1]
-    _cli(manager, izmir_cmd="devices")
+    _cli(manager, sealish_cmd="devices")
     assert "Warning: 1 paired phone(s)" in capsys.readouterr().out
     # `setup --no-ecc-only-phones` offers to revoke it although the setting already refuses such phones; two more
     # phones of that kind (entries made directly) go with it, and all three cost one new encryption key.
@@ -3147,7 +3155,7 @@ def test_ecc_only_phones_are_refused_by_default(env, monkeypatch, capsys):
         key_before, keys_before = devices.keyring.current()[0], len(devices.keyring.ids())
     finally:
         devices.close()
-    setup = dict(izmir_cmd="setup", port=None, host=None, name="", app_address=None)
+    setup = dict(sealish_cmd="setup", port=None, host=None, name="", app_address=None)
     monkeypatch.setattr("builtins.input", lambda q: "n")
     _cli(manager, **setup, yes=False, ecc_only_phones=False)
     assert "these phones stay paired; new ones are refused" in capsys.readouterr().out
@@ -3160,18 +3168,18 @@ def test_ecc_only_phones_are_refused_by_default(env, monkeypatch, capsys):
         assert devices.keyring.current()[0] == key_before and len(devices.keyring.ids()) == keys_before
     finally:
         devices.close()
-    _cli(manager, izmir_cmd="devices")
+    _cli(manager, sealish_cmd="devices")
     assert "Warning:" not in capsys.readouterr().out
     # The first setup of a Hermes saves "refused" unless --ecc-only-phones is given.
     path.unlink()
-    _cli(manager, izmir_cmd="setup", port=None, host=None, name="", yes=False, app_address=None)
+    _cli(manager, sealish_cmd="setup", port=None, host=None, name="", yes=False, app_address=None)
     assert json.loads(path.read_text())["allow_ecc_only_phones"] is False
 
 
 def test_gateway_setup_wizard_asks_about_ecc_only_phones(env, monkeypatch, capsys):
-    """Izmir's step in `hermes gateway setup` asks the same question, with the saved answer as its default."""
+    """Sealish's step in `hermes gateway setup` asks the same question, with the saved answer as its default."""
     _, manager, _ = env
-    package = manager._cli_commands["izmir"]["handler_fn"].__module__.rsplit(".", 1)[0]
+    package = manager._cli_commands["sealish"]["handler_fn"].__module__.rsplit(".", 1)[0]
     from importlib import import_module
     wizard, store = import_module(package + ".wizard"), sys.modules[package + ".store"]
     import hermes_cli.gateway_setup_wizard as gateway_wizard
@@ -3213,7 +3221,7 @@ def _client(adapter):
 
 def test_pairing_code_works_once_and_not_after_it_expires(env, monkeypatch, capsys):
     """A pairing code pairs one device: a second use is refused, so is a code past its time, a changed request, and
-    a request sealed for another Izmir. A refused try gives the app no device id and no keys."""
+    a request sealed for another Sealish. A refused try gives the app no device id and no keys."""
     registry, manager, _ = env
     adapter = _adapter(registry, monkeypatch, [])
     crypto = _crypto(adapter)
@@ -3239,7 +3247,7 @@ def test_pairing_code_works_once_and_not_after_it_expires(env, monkeypatch, caps
                     store._db.commit()
                 r = await App(h3, crypto).pair(late, "late")
                 assert r.status_code == 403 and r.json()["error"]["code"] == "bad_code"
-                # A request changed on the way does not open, and neither does one sealed for another Izmir's key.
+                # A request changed on the way does not open, and neither does one sealed for another Sealish's key.
                 fresh = _pair_code(manager, capsys)
 
                 def changed(body: dict) -> dict:
@@ -3250,13 +3258,13 @@ def test_pairing_code_works_once_and_not_after_it_expires(env, monkeypatch, caps
 
                 r = await App(h3, crypto).pair(fresh, "changed", tamper=changed)
                 assert r.status_code == 400 and r.json()["error"]["code"] == "bad_pairing", r.text
-                other_izmir = ec.generate_private_key(ec.SECP256R1())
+                other_sealish = ec.generate_private_key(ec.SECP256R1())
                 data = crypto.parse_pairing(_pair_code(manager, capsys))
-                forged = crypto.pairing_text(data["a"], data["c"], crypto.public_bytes(other_izmir), data["t"])
-                r = await App(h4, crypto).pair(forged, "another Izmir's key")
+                forged = crypto.pairing_text(data["a"], data["c"], crypto.public_bytes(other_sealish), data["t"])
+                r = await App(h4, crypto).pair(forged, "another Sealish's key")
                 assert r.status_code == 400 and r.json()["error"]["code"] == "bad_pairing", r.text
                 # None of the refused tries left a device behind.
-                _cli(manager, izmir_cmd="devices")
+                _cli(manager, sealish_cmd="devices")
                 listed = capsys.readouterr().out
                 assert "first" in listed and not any(n in listed for n in ("second", "late", "changed", "another"))
         finally:
@@ -3300,7 +3308,7 @@ def test_a_device_revokes_its_own_entry(env, monkeypatch, capsys):
 
     asyncio.run(flow())
     capsys.readouterr()
-    _cli(manager, izmir_cmd="devices")
+    _cli(manager, sealish_cmd="devices")
     rows = [l for l in capsys.readouterr().out.splitlines() if l.split()[1:3] == ["phone", "P-256"]]  # the table
     assert len(rows) == 2 and sum("revoked" in l for l in rows) == 1, rows
 
@@ -3345,9 +3353,9 @@ def test_pairing_again_and_revoking_the_old_device(env, monkeypatch, capsys, pos
                 # Until it is revoked, the old pairing keeps working.
                 assert (await old.send("default", conv, "old pairing still works")).status_code == 200
                 assert await texts(new) == ["before pairing again", "old pairing still works"]
-                # Revoking the old device: every route refuses it, with an answer signed by Izmir.
+                # Revoking the old device: every route refuses it, with an answer signed by Sealish.
                 kek_before = old.current
-                _cli(manager, izmir_cmd="revoke", device_id=old.device_id[:8])
+                _cli(manager, sealish_cmd="revoke", device_id=old.device_id[:8])
                 assert "Revoked 1 device(s)" in capsys.readouterr().out
                 refused = [await h1.get("/v1/profiles"), await h1.get("/v1/keys"),
                            await h1.get("/v1/p/default/sync", params={"cursor": 0, "wait": 0}),
@@ -3364,14 +3372,14 @@ def test_pairing_again_and_revoking_the_old_device(env, monkeypatch, capsys, pos
                 assert (await new.send("default", conv, "after the revoke")).status_code == 200
 
                 async def delivered() -> list:
-                    """The conversation's messages as Izmir delivers them now (sealed)."""
+                    """The conversation's messages as Sealish delivers them now (sealed)."""
                     events = (await new.http.get("/v1/p/default/sync", params={"cursor": 0, "wait": 0})).json()["events"]
                     return [e["data"] for e in events if e["kind"] == "message" and e["data"]["conversation_id"] == conv]
 
                 assert {m["enc"]["kek"] for m in await delivered()} == {kek_before}
                 # For a lost or stolen phone: `rotate-keys --relock`. Everything stored, also what was written
                 # after the revoke, is under a KEK that phone never gets, and the KEK it holds is deleted.
-                _cli(manager, izmir_cmd="rotate-keys", relock=True)
+                _cli(manager, sealish_cmd="rotate-keys", relock=True)
                 assert "1 older key(s) were deleted" in capsys.readouterr().out
                 await new.refresh_keys()
                 assert new.current != kek_before and new.current not in old.keks
@@ -3404,7 +3412,7 @@ def test_profile_added_and_taken_away_while_devices_are_paired(env, monkeypatch,
     when it stops it is gone, and when it starts again it is back with its chats."""
     registry, manager, _ = env
     main = _adapter(registry, monkeypatch, [])
-    factory = registry.get("izmir").adapter_factory
+    factory = registry.get("sealish").adapter_factory
     home = Path(os.environ["HERMES_HOME"])
     work_home = home / "profiles" / "work"
     work_home.mkdir(parents=True)
@@ -3413,12 +3421,12 @@ def test_profile_added_and_taken_away_while_devices_are_paired(env, monkeypatch,
     def work_adapter():
         """A new adapter of the work profile (built in that profile's home)."""
         monkeypatch.setenv("HERMES_HOME", str(work_home))
-        monkeypatch.setenv("IZMIR_NAME", "Work")
+        monkeypatch.setenv("SEALISH_NAME", "Work")
         try:
             return factory(PlatformConfig(enabled=True, extra={"port": "0"}))
         finally:
             monkeypatch.setenv("HERMES_HOME", str(home))
-            monkeypatch.setenv("IZMIR_NAME", "Test Hermes")
+            monkeypatch.setenv("SEALISH_NAME", "Test Hermes")
 
     async def flow():
         assert await main.connect()
@@ -3507,11 +3515,11 @@ def test_every_content_field_is_encrypted_at_rest_and_on_the_wire(env, monkeypat
                 png = tmp_path / "picture.png"
                 png.write_bytes(_png())
                 assert (await adapter.send_image_file(conv, str(png), caption=said["image caption"])).success
-                monkeypatch.setenv("HERMES_SESSION_PLATFORM", "izmir")
+                monkeypatch.setenv("HERMES_SESSION_PLATFORM", "sealish")
                 monkeypatch.setenv("HERMES_SESSION_CHAT_ID", conv)
-                invoke_hook("post_api_request", platform="izmir", model=said["model"], context_length=1000,
+                invoke_hook("post_api_request", platform="sealish", model=said["model"], context_length=1000,
                             started_at=time.time(), usage={"prompt_tokens": 10, "output_tokens": 5})
-                await asyncio.to_thread(invoke_hook, "post_llm_call", platform="izmir")
+                await asyncio.to_thread(invoke_hook, "post_llm_call", platform="sealish")
 
                 async def messages() -> list:
                     """Every message of the chat as sent to the app (sealed)."""
@@ -3555,12 +3563,12 @@ def test_every_content_field_is_encrypted_at_rest_and_on_the_wire(env, monkeypat
                     for word in secrets_:
                         assert word.encode() not in a.content, f"a file key or preview is readable in {a.request.url.path}"
                     assert _png() not in a.content
-                # 2. At rest: nothing readable in Izmir's own storage, and no KEK or file key in the clear. The one
-                # readable copy in the Hermes home is the received file that Izmir handed to Hermes for the agent
+                # 2. At rest: nothing readable in Sealish's own storage, and no KEK or file key in the clear. The one
+                # readable copy in the Hermes home is the received file that Sealish handed to Hermes for the agent
                 # (Hermes's own cache), nothing else.
                 home = Path(os.environ["HERMES_HOME"])
                 files = [p for p in home.rglob("*") if p.is_file()]
-                own = [p for p in files if "izmir" in p.relative_to(home).parts]
+                own = [p for p in files if "sealish" in p.relative_to(home).parts]
                 assert any(p.suffix == ".db" for p in own)
                 disk = b"".join(p.read_bytes() for p in own)
                 for where, word in said.items():
