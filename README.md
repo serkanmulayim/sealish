@@ -8,7 +8,7 @@ protocol) can use it; [Purpie](https://github.com/serkanmulayim/purpie) (Android
 
 ```mermaid
 flowchart LR
-    App["App"] -- "HTTPS (pinned)<br/>+ a second encryption layer" --> Sealish["Sealish<br/>(in the Hermes gateway)"]
+    App["App"] -- "SSMP:<br/>HTTPS (pinned) + a second encryption layer" --> Sealish["Sealish<br/>(in the Hermes gateway)"]
     Sealish --> P1["Profile A"]
     Sealish --> P2["Profile B"]
 ```
