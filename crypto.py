@@ -294,6 +294,22 @@ def _hmac(key: bytes, text: str, digest: Any) -> str:
     return b64e(hmac.new(key, text.encode(), digest).digest())
 
 
+def request_key(es: bytes, ee: bytes, psk: bytes = b"") -> bytes:
+    """The request key of a device paired with P-256: every secret of its pairing, the passphrase key last. It is
+    the key of the MAC of its calls and their answers, and uses no public-key algorithm after pairing."""
+    return hkdf(es + ee + psk, "request-key")
+
+
+def mac(key: bytes, text: str) -> str:
+    """MAC of a request or response string of a P-256 device: base64url HMAC-SHA256 under its request key."""
+    return _hmac(key, text, hashlib.sha256)
+
+
+def mac_ok(key: bytes, text: str, given: str, pq: bool) -> bool:
+    """True when ``given`` is the MAC of ``text`` under ``key`` (compared in constant time)."""
+    return hmac.compare_digest((pq_mac if pq else mac)(key, text).encode(), given.encode())
+
+
 def pair_req_key(es: bytes, psk: bytes = b"") -> bytes:
     """Key of the app's pairing request (only the server's static key can derive it; with a passphrase, only
     someone who also knows it). ``psk``: the passphrase key, or empty."""
@@ -521,6 +537,16 @@ def pq_pair_resp_key(es: bytes, ee: bytes, ps: bytes, pe: bytes, psk: bytes = b"
     """Key of Sealish's post-quantum pairing answer: both P-256 secrets, both ML-KEM secrets (``pe``: sealed to the
     app's one-time ML-KEM key) and the passphrase key, if any."""
     return pq_hkdf(es + ee + ps + pe + psk, "pair-resp")
+
+
+def pq_request_key(es: bytes, ee: bytes, ps: bytes, pe: bytes, psk: bytes = b"") -> bytes:
+    """The request key of a post-quantum device: all four secrets of its pairing and the passphrase key."""
+    return pq_hkdf(es + ee + ps + pe + psk, "request-key")
+
+
+def pq_mac(key: bytes, text: str) -> str:
+    """MAC of a request or response string of a post-quantum device: base64url HMAC-SHA384 under its request key."""
+    return _hmac(key, text, hashlib.sha384)
 
 
 def pq_device_kek_aad(kek_id: str, device_id: str) -> str:

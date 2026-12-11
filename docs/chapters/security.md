@@ -63,8 +63,8 @@ Threats are grouped by where the attacker is. Each row: the threat, the protecti
 | Reads chats where HTTPS ends or is broken, or in a log | Bodies, titles and files are encrypted between the app and Sealish (AES-256-GCM) | [Encryption](encryption-and-pairing-protocol.md#3-encryption) |
 | Changes, moves or replays a message | Each blob is bound to its conversation, message, sender and type (AAD); a changed or moved blob does not decrypt | [Encryption](encryption-and-pairing-protocol.md#3-encryption) |
 | Reads ids, sizes or timing | HTTPS; the app trusts only Sealish's certificate (fingerprint in the QR). On the HTTPS proxy route the proxy sees these, not content | [Overview](encryption-and-pairing-protocol.md#1-overview) |
-| Forges, changes or replays a request (e.g. an approval answer) | Every request is signed by the device; Sealish refuses unknown, changed, stale (±5 min) and repeated ones. No secret travels | [Signed requests](encryption-and-pairing-protocol.md#6-signed-requests-and-responses) |
-| Forges or replays a response | Every response is signed by Sealish and bound to the request's nonce | [Signed requests](encryption-and-pairing-protocol.md#6-signed-requests-and-responses) |
+| Forges, changes or replays a request (e.g. an approval answer) | Every request is signed by the device and carries the [MAC](encryption-and-pairing-protocol.md#the-request-mac) of its request key; Sealish refuses unknown, changed, stale (±5 min) and repeated ones. No secret travels | [Signed requests](encryption-and-pairing-protocol.md#6-signed-requests-and-responses) |
+| Forges or replays a response | Every response is signed by Sealish, carries the MAC of the device's request key, and is bound to the request's nonce | [Signed requests](encryption-and-pairing-protocol.md#6-signed-requests-and-responses) |
 
 ### 2.2 At pairing
 
@@ -113,7 +113,7 @@ break both. Nothing has to be turned on.
 | Threat, for a phone paired with PQC | Protection |
 |---|---|
 | Opens a recorded pairing or key delivery later, which gives the KEKs and so the content | Every key also depends on an ML-KEM-1024 secret |
-| Forges a request of the phone, or a response of Sealish | Each also carries an ML-DSA-87 signature, and both are checked |
+| Forges a request of the phone, or a response of Sealish | Each also carries an ML-DSA-87 signature, and both are checked. Each also carries a MAC that uses no public-key algorithm ([the request MAC](encryption-and-pairing-protocol.md#the-request-mac)) |
 | Pushes the phone down to ECC only at pairing | Its capability list is inside the sealed request and bound into the answer ([capabilities](encryption-and-pairing-protocol.md#capabilities)) |
 
 **What a passphrase adds.** The [passphrase](encryption-and-pairing-protocol.md#passphrase) key (PBKDF2, 600000

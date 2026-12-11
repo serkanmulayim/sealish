@@ -37,12 +37,17 @@ class Signer(httpx.Auth):
         request.headers["X-SSMP-Signature"] = c.ecdsa_sign(self.app.sign_key, text)
         if pq and self.app.send_pq_signature:
             request.headers["X-SSMP-Signature-PQ"] = c.mldsa_sign(self.app.dsa_key, text)
+        mac = c.pq_mac if pq else c.mac  # the MAC under the request key from pairing, over the same string
+        if self.app.send_mac:
+            request.headers["X-SSMP-Mac"] = mac(self.app.request_key, text)
         response = yield request
         answer = (c.pq_response_string if pq else c.response_string)(nonce, response.status_code, response.content)
         if not c.ecdsa_ok(self.app.server_key, answer, response.headers.get("X-SSMP-Signature", "")):
             raise c.CryptoError(f"unsigned or changed answer (HTTP {response.status_code})")
         if pq and not c.mldsa_ok(self.app.server_dsa, answer, response.headers.get("X-SSMP-Signature-PQ", "")):
             raise c.CryptoError(f"answer without Sealish's ML-DSA signature (HTTP {response.status_code})")
+        if not c.mac_ok(self.app.request_key, answer, response.headers.get("X-SSMP-Mac", ""), pq):
+            raise c.CryptoError(f"answer without this device's MAC (HTTP {response.status_code})")
 
 
 class App:
@@ -53,7 +58,9 @@ class App:
         self.caps = caps  # capabilities the app lists when pairing (crypto.PQ_CAPS); None = an older app, no list
         self.pq = False  # paired in post-quantum mode
         self.send_pq_signature = True  # tests turn it off to send only the ECDSA signature
+        self.send_mac = True  # tests turn it off to send a call without its MAC
         self.token_psk = b""  # tests: a passphrase key used for the token only, not for the pairing boxes
+        self.request_key = b""  # from pairing: the key of the MAC of every call and of every answer
         self.kem_key: Any = None  # post-quantum: the device's ML-KEM-1024 key (KEKs are also locked to it)
         self.dsa_key: Any = None  # post-quantum: the device's ML-DSA-87 key (also signs every call)
         self.server_dsa = b""  # post-quantum: Sealish's ML-DSA-87 public key, checked against the QR fingerprint
@@ -142,10 +149,13 @@ class App:
             pe = self.c.mlkem_decapsulate(kem_eph, self.c.b64d(resp["pq"]["ct"]))
             resp_key = self.c.pq_pair_resp_key(es, ee, ps, pe, psk)
             resp_aad = self.c.pq_pair_resp_aad(epk, resp["epk"], kem_ct, kem_epk, resp["pq"]["ct"], list(self.caps))
+            request_key = self.c.pq_request_key(es, ee, ps, pe, psk)
         else:
             resp_key, resp_aad = self.c.pair_resp_key(es, ee, psk), self.c.pair_resp_aad(epk, resp["epk"])
+            request_key = self.c.request_key(es, ee, psk)
         self.paired = json.loads(self.c.unseal(resp_key, self.c.b64d(resp["box"]), resp_aad))
         self.device_id = self.paired["device_id"]
+        self.request_key = request_key
         self.pq, self.server_dsa = pq, (server_dsa if pq else b"")
         self.http.auth = Signer(self)
         self._take_keys(self.paired)

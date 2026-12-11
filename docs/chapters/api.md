@@ -27,9 +27,10 @@
 
 ## 2. Endpoints
 
-"Signed" requests carry the signature headers and get a signed response
+"Signed" requests carry the signature headers and a [MAC](encryption-and-pairing-protocol.md#the-request-mac),
+and get a signed response with a MAC
 ([signed requests](encryption-and-pairing-protocol.md#6-signed-requests-and-responses); a request without a valid
-signature gets an [unsigned refusal](encryption-and-pairing-protocol.md#refusals)). When Sealish has a pairing
+MAC and signature gets an [unsigned refusal](encryption-and-pairing-protocol.md#refusals)). When Sealish has a pairing
 passphrase, the unsigned ones also need a token made for that one request: `X-SSMP-Token` with `X-SSMP-Time`
 and `X-SSMP-Nonce` ([passphrase](encryption-and-pairing-protocol.md#passphrase));
 a paired app signs `health` instead. The table shows [P-256 mode](encryption-and-pairing-protocol.md#the-two-modes);
@@ -177,7 +178,7 @@ does not have it calls `GET /v1/keys` before it seals anything, and a message se
 
 Errors: HTTP status plus `{"error": {"code", "message"}}`; `unauthorized` for a revoked device adds
 `error.device`, its id ([refusals](encryption-and-pairing-protocol.md#refusals)). Codes: `unauthorized` / `bad_signature` / `bad_time` /
-`replayed` / `pq_signature_required` (401), `pq_expected` / `pq_unavailable` (403, pairing in the wrong
+`replayed` / `pq_signature_required` / `mac_required` / `bad_mac` (401), `pq_expected` / `pq_unavailable` (403, pairing in the wrong
 [mode](encryption-and-pairing-protocol.md#steps-in-post-quantum-mode)), `pq_required` (403, pairing with P-256 only while [ECC-only phones](setup.md#ecc-only-phones) are refused, which is the default; apps show its `message`), `bad_code` / `bad_passphrase` / `passphrase_required` / `not_allowed` (403), `unknown_profile` / `not_found` (404), `card_closed` /
 `exists` / `last_profile` / `old_key` (409), `deleted` (410), `too_big` (413), `app_outdated` / `server_outdated` / `bad_protocol` (426),
 `rate_limited` (429); 400: `bad_pairing`, `bad_enc`, `bad_type`, `bad_value`, `bad_id`, `bad_text`, `bad_title`, `bad_name`,

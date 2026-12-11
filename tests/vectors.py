@@ -65,6 +65,7 @@ def build_pq(c, previous: dict, es: bytes, ee: bytes, app_epk: str, server_epk: 
     kem_ct, ps = ciphertext("kem_ct", server_kem)
     server_kem_ct, pe = ciphertext("server_kem_ct", app_kem)
     req_key, resp_key = c.pq_pair_req_key(es, ps), c.pq_pair_resp_key(es, ee, ps, pe)
+    request_key = c.pq_request_key(es, ee, ps, pe)  # the key of the MAC of every signed call and answer
     req_aad = c.pq_pair_req_aad(app_epk, kem_ct, kem_epk)
     caps = list(c.PQ_CAPS)
     resp_aad = c.pq_pair_resp_aad(app_epk, server_epk, kem_ct, kem_epk, server_kem_ct, caps)
@@ -101,6 +102,7 @@ def build_pq(c, previous: dict, es: bytes, ee: bytes, app_epk: str, server_epk: 
         "req_aad": req_aad, "resp_aad": resp_aad, "req_key": req_key.hex(), "resp_key": resp_key.hex(),
         "req_key_passphrase": c.pq_pair_req_key(es, ps, psk).hex(),
         "resp_key_passphrase": c.pq_pair_resp_key(es, ee, ps, pe, psk).hex(),
+        "request_key": request_key.hex(), "request_key_passphrase": c.pq_request_key(es, ee, ps, pe, psk).hex(),
         "request": req, "response": resp,
         "req_box": c.b64e(c.seal(req_key, req.encode(), req_aad, _hex(130, 12))),
         "resp_box": c.b64e(c.seal(resp_key, resp.encode(), resp_aad, _hex(140, 12))),
@@ -113,9 +115,11 @@ def build_pq(c, previous: dict, es: bytes, ee: bytes, app_epk: str, server_epk: 
             "body_hash": c.pq_body_hash(req_body), "request_string": req_text,
             "request_signature": c.ecdsa_sign(sign_key, req_text),
             "request_signature_pq": signature("request_signature_pq", device_dsa, req_text),
+            "request_mac": c.pq_mac(request_key, req_text),
             "status": 200, "response_body": resp_body.decode(), "response_string": resp_text,
             "response_signature": c.ecdsa_sign(server_static, resp_text),
-            "response_signature_pq": signature("response_signature_pq", server_dsa, resp_text)},
+            "response_signature_pq": signature("response_signature_pq", server_dsa, resp_text),
+            "response_mac": c.pq_mac(request_key, resp_text)},
     }
 
 
@@ -363,6 +367,7 @@ def build(c, previous: dict | None = None) -> dict:
         "agree_private": "4444", "sign_private": "5555", "kek_ephemeral_private": "6666",
         "app_epk": app_epk, "server_static_public": c.b64e(c.public_bytes(server_static)), "server_epk": server_epk,
         "es": es.hex(), "ee": ee.hex(), "req_key": c.pair_req_key(es).hex(), "resp_key": resp_key.hex(),
+        "request_key": c.request_key(es, ee).hex(),
         "request": req, "response": resp,
         "req_box": c.b64e(c.seal(c.pair_req_key(es), req.encode(), c.pair_req_aad(app_epk), _hex(130, 12))),
         "resp_box": c.b64e(c.seal(resp_key, resp.encode(), c.pair_resp_aad(app_epk, server_epk), _hex(140, 12))),
@@ -386,6 +391,7 @@ def build(c, previous: dict | None = None) -> dict:
             "string": c.open_string("GET", "/v1/pq-keys", "1000", token_nonce, b""),
             "token": c.request_token(psk, "GET", "/v1/pq-keys", "1000", token_nonce, b"")},
         "req_key": c.pair_req_key(es, psk).hex(), "resp_key": c.pair_resp_key(es, ee, psk).hex(),
+        "request_key": c.request_key(es, ee, psk).hex(),
         "req_box": c.b64e(c.seal(c.pair_req_key(es, psk), req.encode(), c.pair_req_aad(app_epk), _hex(130, 12))),
         "resp_box": c.b64e(c.seal(c.pair_resp_key(es, ee, psk), resp.encode(), c.pair_resp_aad(app_epk, server_epk),
                                   _hex(140, 12))),
@@ -412,8 +418,10 @@ def build(c, previous: dict | None = None) -> dict:
         "sign_public": c.b64e(c.public_bytes(sign_key)), "server_public": c.b64e(c.public_bytes(server_static)),
         "method": "POST", "path": path, "time": stamp, "nonce": nonce, "body": req_body.decode(),
         "body_hash": c.body_hash(req_body), "request_string": req_text,
-        "request_signature": c.ecdsa_sign(sign_key, req_text), "status": 200, "response_body": resp_body.decode(),
+        "request_signature": c.ecdsa_sign(sign_key, req_text),
+        "request_mac": c.mac(c.request_key(es, ee), req_text), "status": 200, "response_body": resp_body.decode(),
         "response_string": resp_text, "response_signature": c.ecdsa_sign(server_static, resp_text),
+        "response_mac": c.mac(c.request_key(es, ee), resp_text),
     }
     # What must be refused, and files at the chunk boundaries.
     v["refused"] = build_refused(c, v)
@@ -443,6 +451,11 @@ def check(c, vectors: dict) -> None:
     assert c.ecdsa_ok(c.b64d(s["sign_public"]), s["request_string"], s["request_signature"])
     assert c.ecdsa_ok(c.b64d(s["server_public"]), s["response_string"], s["response_signature"])
     assert not c.ecdsa_ok(c.b64d(s["sign_public"]), s["response_string"], s["request_signature"])
+    request_key = bytes.fromhex(vectors["pairing"]["request_key"])
+    assert c.mac_ok(request_key, s["request_string"], s["request_mac"], False)
+    assert c.mac_ok(request_key, s["response_string"], s["response_mac"], False)
+    assert not c.mac_ok(request_key, s["response_string"], s["request_mac"], False)  # a request's is not its answer's
+    assert not c.mac_ok(b"\x01" * 32, s["request_string"], s["request_mac"], False)
     check_refused(c, vectors)
     pp = vectors["passphrase"]
     assert unicodedata.normalize("NFKC", pp["passphrase"]).strip() == pp["normalized"]
@@ -468,6 +481,11 @@ def check(c, vectors: dict) -> None:
                                    (q["server_dsa_public"], qs["response_string"], "response_signature_pq")):
             assert c.mldsa_ok(c.b64d(public), text, qs[name])
             assert not c.mldsa_ok(c.b64d(public), text + "x", qs[name])
+        pq_key = bytes.fromhex(q["request_key"])
+        assert c.mac_ok(pq_key, qs["request_string"], qs["request_mac"], True)
+        assert c.mac_ok(pq_key, qs["response_string"], qs["response_mac"], True)
+        assert not c.mac_ok(pq_key, qs["request_string"], qs["request_mac"], False)  # HMAC-SHA384, not SHA-256
+        assert q["request_key_passphrase"] != q["request_key"]
 
 
 if __name__ == "__main__":

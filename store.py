@@ -40,7 +40,7 @@ _DEPLOYMENT_SCHEMA = """
 CREATE TABLE IF NOT EXISTS devices (
     id TEXT PRIMARY KEY, name TEXT NOT NULL, created REAL NOT NULL, last_seen REAL,
     revoked INTEGER NOT NULL DEFAULT 0, agree_public BLOB, sign_public BLOB, kem_public BLOB, dsa_public BLOB,
-    caps TEXT NOT NULL DEFAULT '');
+    caps TEXT NOT NULL DEFAULT '', request_key BLOB);
 CREATE TABLE IF NOT EXISTS nonces (
     nonce TEXT PRIMARY KEY, expires REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS pair_codes (
@@ -156,6 +156,11 @@ def announce_new_key(devices: "Store") -> None:
             chats.announce_keys()
         finally:
             chats.close()
+
+
+def _request_key_aad(device_id: str) -> str:
+    """AAD of a device's request key as it is stored."""
+    return f"sealish/v1|request-key|{device_id}"
 
 
 def devices_store() -> "Store":
@@ -364,9 +369,12 @@ class Store:
         return active
 
     def _add_device_columns(self) -> None:
-        """Add the post-quantum columns to a devices table from before them (its devices stay P-256 devices)."""
+        """Add the post-quantum columns to a devices table from before them (its devices stay P-256 devices), and
+        the request key column (a device from before it has no request key: its calls are refused until it pairs
+        again)."""
         columns = {r["name"] for r in self._db.execute("PRAGMA table_info(devices)")}
-        for name, kind in (("kem_public", "BLOB"), ("dsa_public", "BLOB"), ("caps", "TEXT NOT NULL DEFAULT ''")):
+        for name, kind in (("kem_public", "BLOB"), ("dsa_public", "BLOB"), ("caps", "TEXT NOT NULL DEFAULT ''"),
+                           ("request_key", "BLOB")):
             if name not in columns:
                 try:
                     self._db.execute(f"ALTER TABLE devices ADD COLUMN {name} {kind}")
@@ -414,17 +422,31 @@ class Store:
                              "caps = ? WHERE id = ?", (agree_public, sign_public, kem_public, dsa_public, caps[:200],
                                                      device_id))
 
+    def set_request_key(self, device_id: str, key: bytes) -> None:
+        """Keep a device's request key from pairing (the key of the MAC of its calls and their answers), sealed
+        with the master key like the KEKs."""
+        with self._lock:
+            self._db.execute("UPDATE devices SET request_key = ? WHERE id = ?",
+                             (self.keyring.wrap(key, _request_key_aad(device_id)), device_id))
+
     def device(self, device_id: str) -> Optional[dict[str, Any]]:
-        """A paired device {id, name, revoked, agree_public, sign_public, kem_public, dsa_public, pq}, or None
-        (unknown, or pairing not finished). ``pq``: it paired in post-quantum mode (both extra keys are set)."""
-        row = self._db.execute("SELECT id, name, revoked, agree_public, sign_public, kem_public, dsa_public "
-                               "FROM devices WHERE id = ? AND sign_public IS NOT NULL", (device_id,)).fetchone()
+        """A paired device {id, name, revoked, agree_public, sign_public, kem_public, dsa_public, pq, request_key},
+        or None (unknown, or pairing not finished). ``pq``: it paired in post-quantum mode (both extra keys are
+        set). ``request_key``: None for a device from before request keys, or one whose stored key does not open."""
+        row = self._db.execute("SELECT id, name, revoked, agree_public, sign_public, kem_public, dsa_public, "
+                               "request_key FROM devices WHERE id = ? AND sign_public IS NOT NULL",
+                               (device_id,)).fetchone()
         if row is None:
             return None
-        kem, dsa = row["kem_public"], row["dsa_public"]
+        kem, dsa, request_key = row["kem_public"], row["dsa_public"], None
+        if row["request_key"]:
+            try:
+                request_key = self.keyring.unwrap(bytes(row["request_key"]), _request_key_aad(device_id))
+            except crypto.CryptoError:
+                pass
         return {**dict(row), "revoked": bool(row["revoked"]), "agree_public": bytes(row["agree_public"]),
                 "sign_public": bytes(row["sign_public"]), "kem_public": bytes(kem) if kem else None,
-                "dsa_public": bytes(dsa) if dsa else None, "pq": bool(kem and dsa)}
+                "dsa_public": bytes(dsa) if dsa else None, "pq": bool(kem and dsa), "request_key": request_key}
 
     def mark_seen(self, device_id: str) -> None:
         """Remember when a device last made a valid call."""

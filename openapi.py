@@ -193,6 +193,10 @@ _PARAMS: dict[str, Any] = {
     "SignaturePq": {"name": "X-SSMP-Signature-PQ", "in": "header", "required": False, "schema": _STR,
                     "description": "Post-quantum devices only, and required for them: ML-DSA-87 (base64url) by the "
                                    "device's ML-DSA key over the same ssmp/v2|req|… string"},
+    "Mac": {"name": "X-SSMP-Mac", "in": "header", "required": True, "schema": _STR,
+            "description": "HMAC (base64url) of the same request string under the device's request key from "
+                           "pairing: HMAC-SHA256 over the ssmp/v1 string, or HMAC-SHA384 over the ssmp/v2 string "
+                           "for a post-quantum device. Missing: 401 mac_required; wrong: 401 bad_mac"},
     "Token": {"name": "X-SSMP-Token", "in": "header", "required": False, "schema": _STR,
               "description": "Only when Sealish has a pairing passphrase: base64url of HMAC-SHA384(HKDF(passphrase "
                              "key, \"api-token\"), ssmp/v2|open|METHOD|path?query|time|nonce|body hash), with the "
@@ -225,7 +229,10 @@ _RESPONSE_SIGNATURE = {"X-SSMP-Signature": {
                                    "(to a post-quantum device: over ssmp/v2|resp|…, with a SHA-384 body hash)"},
     "X-SSMP-Signature-PQ": {
     "schema": _STR, "description": "To a post-quantum device only: ML-DSA-87 by Sealish's ML-DSA key over the same "
-                                   "ssmp/v2|resp|… string"}}
+                                   "ssmp/v2|resp|… string"},
+    "X-SSMP-Mac": {
+    "schema": _STR, "description": "HMAC (base64url) of the same response string under the device's request key: "
+                                   "HMAC-SHA256, or HMAC-SHA384 to a post-quantum device"}}
 
 
 def _content(schema: str) -> dict[str, Any]:
@@ -240,7 +247,7 @@ def _operation(route: Route) -> dict[str, Any]:
     params = [{"$ref": "#/components/parameters/Protocol"}] if route.path != "/v1/health" else []
     if route.signed:
         params += [{"$ref": f"#/components/parameters/{n}"} for n in ("Device", "Time", "Nonce", "Signature",
-                                                                    "SignaturePq")]
+                                                                    "SignaturePq", "Mac")]
     else:
         params += [{"$ref": f"#/components/parameters/{n}"} for n in ("Token", "TokenTime", "TokenNonce")]
     for name in ("profile", "item_id"):

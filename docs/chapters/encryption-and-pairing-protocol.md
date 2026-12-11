@@ -22,6 +22,9 @@
   the app and Sealish ([section 3](#3-encryption)).
 - Every request after pairing is signed by keys of the phone ([where they are kept](#keys-on-the-phone)), and every response by Sealish
   ([section 6](#6-signed-requests-and-responses)). No secret travels with a request.
+- Every signed request and response also carries a MAC under a key that only the app and Sealish have
+  ([the request MAC](#the-request-mac)). It uses no public-key algorithm, so it still holds when the signature
+  algorithms are broken.
 - Optionally, pairing also needs a passphrase that the user types in the app; it is mixed into the pairing keys
   and never sent ([passphrase](#passphrase)).
 - The requests themselves are listed in the [API](api.md).
@@ -76,6 +79,7 @@ and a 32-byte output. These keys exist in both modes. "Held by Sealish" means a 
 | **File key** | 256-bit random key, one per file | Inside the encrypted message that announces the file | Encrypts one file |
 | **Master key** | 256-bit random key | Sealish only (`master.key`); it is never sent anywhere | Seals the KEKs stored in `deployment.db` |
 | **TLS certificate** | Self-signed certificate with a P-256 key | Sealish (`tls.pem`); the SHA-256 of the certificate is `t` in the QR | HTTPS for every request ([overview](#1-overview)) |
+| **Request key** `r` | 256-bit key derived at pairing, one per app | Sealish (sealed with its master key, in the devices table) and the app | Key of the MAC of every signed request and response ([the request MAC](#the-request-mac)) |
 | **Passphrase key** `p` | 256-bit key derived from the pairing passphrase, when one is set | Sealish (`passphrase.json`, with its salt); the app derives it at pairing and does not keep it | Mixed into the pairing keys; the token of the unsigned requests ([passphrase](#passphrase)) |
 | **One-time keys** `e`, `s`, `x` | P-256 key pairs, used once | `e`: the app; `s`, `x`: Sealish. The private half is discarded after one use; the **public** half travels as `epk` | Pairing (`e`, `s`) and KEK delivery (`x`) |
 
@@ -139,6 +143,8 @@ flowchart LR
     E -- "encrypts" --> C["Message body, title, file"]
     S["Signing key, P-256<br/>(app key store)"] -- "signs" --> Q["Every request"]
     SD["Device ML-DSA key<br/>(post-quantum mode)"] -- "also signs" --> Q
+    RK["Request key<br/>(app and Sealish)"] -- "MAC of" --> Q
+    RK -- "MAC of" --> R
     P["Pairing key, P-256<br/>(Sealish)"] -- "signs" --> R["Every response"]
     PD["Sealish's ML-DSA key<br/>(post-quantum mode)"] -- "also signs" --> R
 ```
@@ -252,6 +258,8 @@ refuses the QR and asks for an update. A Hermes without the algorithms prints th
      [key delivery](#5-key-delivery)), sealed with `HKDF(es‖ee‖p, "pair-resp")` and AAD
      `ssmp/v1|pair|resp|<app epk>|<Sealish epk>`.
 3. **The app** computes `ee`, opens the box, unlocks the KEKs with its agreement key and discards `e`.
+4. **Both sides** keep the [request key](#the-request-mac) `r = HKDF(es‖ee‖p, "request-key")`: Sealish
+   under the `device_id`, the app with its other keys.
 
 Only the holder of the QR can build a request Sealish accepts, because only the QR carries the one-time code
 (and, with a passphrase, the salt); `k` alone is not a secret. Only the Sealish named in the QR can read the
@@ -277,6 +285,7 @@ sequenceDiagram
     Note over I: es = ECDH(pairing private key, epk), open the box with p<br/>redeem the code, new device_id, store both public keys<br/>one-time key pair s, ee = ECDH(s, epk)
     I->>A: {epk: s public, box(device_id, current, epk, keys)}<br/>KEKs locked to the agreement key
     Note over A: ee = ECDH(e, s public), open the box<br/>unlock the KEKs, discard e
+    Note over A,I: both keep the request key r = HKDF(es‖ee‖p, "request-key")
 ```
 
 ### Steps in post-quantum mode
@@ -300,6 +309,7 @@ ML-KEM key pair, `D(…)` is the base64url SHA-384 of the values (as sent) joine
    device's agreement keys ([key delivery](#5-key-delivery)).
 4. **The app** decapsulates `ct2` with `m` to get `pe`, opens the box, keeps Sealish's ML-DSA public key for
    checking responses, and discards `e` and `m`.
+5. **Both sides** keep the [request key](#the-request-mac) `r = HKDF384(es‖ee‖ps‖pe‖p, "request-key")`.
 
 Reading the request needs Sealish's pairing key and its ML-KEM key; reading the response also needs the two
 one-time keys. The mode is part of both AADs and of the salt, so a box of one mode does not open in the other.
@@ -323,6 +333,7 @@ sequenceDiagram
     Note over I: es = ECDH(pairing private key, epk), ps = decapsulate(ct)<br/>open the box, check caps, redeem the code, new device_id, store the four public keys<br/>one-time pair s, ee = ECDH(s, epk), (pe, ct2) = encapsulate(m public)
     I->>A: {epk: s public, pq: {ct: ct2}, box(device_id, current, epk, pq, keys)}<br/>KEKs locked to both agreement keys
     Note over A: ee = ECDH(e, s public), pe = decapsulate(ct2), open the box<br/>unlock the KEKs, discard e and m
+    Note over A,I: both keep the request key r = HKDF384(es‖ee‖ps‖pe‖p, "request-key")
 ```
 
 Refusals of `POST /v1/pair` that concern the mode (the code is not used up):
@@ -336,12 +347,13 @@ Refusals of `POST /v1/pair` that concern the mode (the code is not used up):
 
 ### Passphrase
 
-The passphrase is optional and is used only at pairing. It protects two things:
+The passphrase is optional and is used only at pairing. It protects three things:
 
 | # | What it protects | How |
 |---|---|---|
 | 1 | The pairing boxes: a QR alone cannot pair | The passphrase key `p` is mixed into the keys that seal the pairing request and the pairing answer, in [either mode](#the-two-modes). A request sealed without `p` cannot be opened: `bad_passphrase`, counted like a wrong code |
 | 2 | The unsigned requests `health`, `pq-keys` and `pair` | They need a token that is made for one request (below). Without it Sealish answers 403 `passphrase_required` before a pairing attempt is counted, so a caller without the passphrase can't use up pairing attempts or codes |
+| 3 | The [request key](#the-request-mac) of the device that pairs | `p` is the last secret mixed into it. Someone who recorded the pairing and later breaks its public-key algorithms still cannot compute the request key without the passphrase |
 
 **The token** of an unsigned request is three headers, the same in [either mode](#the-two-modes):
 
@@ -361,7 +373,7 @@ The passphrase is optional and is used only at pairing. It protects two things:
 - Sealish records a nonce only after the token was right.
 
 It encrypts nothing that is stored and nothing after pairing: KEKs, DEKs, messages and files do not depend on it.
-A paired app does not keep it; it signs `health` instead (no token; the answer is
+A paired app does not keep it; it keeps its request key and signs `health` instead (no token; the answer is
 signed too). Changing or removing the passphrase therefore affects only later pairings.
 
 **Set it** with `hermes sealish setup` or `hermes sealish passphrase`. Sealish keeps only a random 16-byte salt and
@@ -389,7 +401,7 @@ form.
 ## 6. Signed requests and responses
 
 The app signs every request after pairing with its signing key (ECDSA P-256 with SHA-256, DER signature,
-base64url) and adds four headers:
+base64url) and adds five headers:
 
 | Header | Value |
 |---|---|
@@ -397,6 +409,7 @@ base64url) and adds four headers:
 | `X-SSMP-Time` | Unix time in seconds |
 | `X-SSMP-Nonce` | 16 random bytes, base64url, never reused. Sealish accepts 16-64 characters of `[A-Za-z0-9_-]` and nothing else |
 | `X-SSMP-Signature` | signature of `ssmp/v1\|req\|<METHOD>\|<path?query as sent>\|<time>\|<nonce>\|<body hash>` |
+| `X-SSMP-Mac` | [MAC](#the-request-mac) of the same string under the request key, base64url |
 
 The response to a request with a valid signature carries `X-SSMP-Signature`: Sealish's pairing key signs
 `ssmp/v1|resp|<request nonce>|<HTTP status>|<body hash>`. The body hash is the base64url SHA-256 of the body
@@ -408,9 +421,30 @@ The request and response strings above are those of [P-256 mode](#the-two-modes)
 
 `health` (without the device headers), `pq-keys` and `pair` are not signed.
 
+### The request MAC
+
+The MAC is an HMAC of the same string that the signature covers. It adds no field: the method, the path, the
+time, the nonce and the body hash are already in that string. Only the key is new: the request key `r`, which
+the app and Sealish derive at [pairing](#4-pairing) from every secret of the pairing (the passphrase key last)
+and never send. A hash of the string without a key would protect nothing, since anyone can compute it.
+
+| | Value |
+|---|---|
+| Request | `X-SSMP-Mac: base64url(HMAC(r, request string))` |
+| Response | `X-SSMP-Mac: base64url(HMAC(r, response string))`, on every signed response |
+| HMAC | HMAC-SHA256 in P-256 mode, HMAC-SHA384 in post-quantum mode, over the string of that mode |
+
+- The MAC differs for every request, because the time and the nonce are in the string.
+- Sealish checks the MAC before the signatures: 401 `mac_required` without it, 401 `bad_mac` for a wrong one,
+  401 `unauthorized` for a device without a request key (it pairs again). None of them is [signed](#refusals).
+- The app accepts a response only with a valid MAC and valid signatures.
+- Someone who breaks every signature algorithm still cannot compute the MAC without `r`. With a
+  [passphrase](#passphrase), `r` also holds when the key agreement of the pairing is broken.
+- Sealish keeps `r` encrypted with its master key. A revoked device's key stays, so its refusal can be checked.
+
 ### Refusals
 
-Sealish signs a refusal only when the request's own signature was valid. Otherwise anyone could ask for a signed
+Sealish signs a refusal (and adds its MAC) only when the request's own MAC and signature were valid. Otherwise anyone could ask for a signed
 refusal with a nonce of their choice and hand it to a phone as the response to the phone's request.
 
 | Refusal | When | Signed |
@@ -421,6 +455,7 @@ refusal with a nonce of their choice and hand it to a phone as the response to t
 | 426 `app_outdated`, `server_outdated`, `bad_protocol` | protocol not served, request signature valid | yes |
 | 401 `unauthorized` | signature headers missing, or unknown device | no |
 | 401 `bad_signature`, `pq_signature_required` | the signature does not match, or one is missing | no |
+| 401 `mac_required`, `bad_mac` | the [MAC](#the-request-mac) is missing, or does not match | no |
 | 413 `too_big` | refused before the body is read, so before the signature check | no |
 | 426 | protocol not served, request signature not valid | no |
 
@@ -436,11 +471,11 @@ sequenceDiagram
     autonumber
     participant A as App
     participant I as Sealish
-    Note over A: time, new nonce<br/>signature by the signing key
-    A->>I: request + X-SSMP-Device, -Time, -Nonce, -Signature
-    Note over I: check the signature with the stored public key<br/>time ±5 min, nonce not seen, device not revoked
-    I->>A: response + X-SSMP-Signature (pairing key)
-    Note over A: check the response with k
+    Note over A: time, new nonce<br/>signature by the signing key, MAC with r
+    A->>I: request + X-SSMP-Device, -Time, -Nonce, -Signature, -Mac
+    Note over I: check the MAC with r, the signature with the stored public key<br/>time ±5 min, nonce not seen, device not revoked
+    I->>A: response + X-SSMP-Signature (pairing key) + X-SSMP-Mac (r)
+    Note over A: check the response with k and r
 ```
 
 ### Signatures in post-quantum mode
@@ -454,6 +489,7 @@ A device paired in [post-quantum mode](#the-two-modes) signs twice, and so does 
 | Body hash | base64url SHA-256 | base64url SHA-384 |
 | `X-SSMP-Signature` | ECDSA P-256 | ECDSA P-256, over the `ssmp/v2` string |
 | `X-SSMP-Signature-PQ` | absent | ML-DSA-87 (no context string), base64url, over the same string |
+| `X-SSMP-Mac` | HMAC-SHA256 with `r`, over the `ssmp/v1` string | HMAC-SHA384 with `r`, over the `ssmp/v2` string |
 
 - Sealish checks both request signatures. A missing `X-SSMP-Signature-PQ` gets 401 `pq_signature_required`, a
   wrong one `bad_signature` (both [not signed](#refusals)).
@@ -466,11 +502,11 @@ sequenceDiagram
     autonumber
     participant A as App
     participant I as Sealish
-    Note over A: time, new nonce, ssmp/v2 string with a SHA-384 body hash<br/>two signatures: ECDSA and ML-DSA-87
-    A->>I: request + X-SSMP-Device, -Time, -Nonce, -Signature, -Signature-PQ
-    Note over I: check both signatures with the stored public keys<br/>time ±5 min, nonce not seen, device not revoked
-    I->>A: response + X-SSMP-Signature (pairing key) + X-SSMP-Signature-PQ (ML-DSA key)
-    Note over A: check both
+    Note over A: time, new nonce, ssmp/v2 string with a SHA-384 body hash<br/>two signatures: ECDSA and ML-DSA-87, and the MAC with r
+    A->>I: request + X-SSMP-Device, -Time, -Nonce, -Signature, -Signature-PQ, -Mac
+    Note over I: check the MAC and both signatures<br/>time ±5 min, nonce not seen, device not revoked
+    I->>A: response + X-SSMP-Signature (pairing key) + X-SSMP-Signature-PQ (ML-DSA key) + X-SSMP-Mac (r)
+    Note over A: check all three
 ```
 
 ## 7. Key rotation

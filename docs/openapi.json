@@ -261,6 +261,9 @@
           },
           {
             "$ref": "#/components/parameters/SignaturePq"
+          },
+          {
+            "$ref": "#/components/parameters/Mac"
           }
         ],
         "responses": {
@@ -285,6 +288,12 @@
                   "type": "string"
                 },
                 "description": "To a post-quantum device only: ML-DSA-87 by Sealish's ML-DSA key over the same ssmp/v2|resp|… string"
+              },
+              "X-SSMP-Mac": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "HMAC (base64url) of the same response string under the device's request key: HMAC-SHA256, or HMAC-SHA384 to a post-quantum device"
               }
             }
           },
@@ -338,6 +347,9 @@
           },
           {
             "$ref": "#/components/parameters/SignaturePq"
+          },
+          {
+            "$ref": "#/components/parameters/Mac"
           }
         ],
         "responses": {
@@ -362,6 +374,12 @@
                   "type": "string"
                 },
                 "description": "To a post-quantum device only: ML-DSA-87 by Sealish's ML-DSA key over the same ssmp/v2|resp|… string"
+              },
+              "X-SSMP-Mac": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "HMAC (base64url) of the same response string under the device's request key: HMAC-SHA256, or HMAC-SHA384 to a post-quantum device"
               }
             }
           },
@@ -443,6 +461,9 @@
           },
           {
             "$ref": "#/components/parameters/SignaturePq"
+          },
+          {
+            "$ref": "#/components/parameters/Mac"
           }
         ],
         "responses": {
@@ -467,6 +488,12 @@
                   "type": "string"
                 },
                 "description": "To a post-quantum device only: ML-DSA-87 by Sealish's ML-DSA key over the same ssmp/v2|resp|… string"
+              },
+              "X-SSMP-Mac": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "HMAC (base64url) of the same response string under the device's request key: HMAC-SHA256, or HMAC-SHA384 to a post-quantum device"
               }
             }
           },
@@ -520,6 +547,9 @@
           },
           {
             "$ref": "#/components/parameters/SignaturePq"
+          },
+          {
+            "$ref": "#/components/parameters/Mac"
           }
         ],
         "responses": {
@@ -544,6 +574,12 @@
                   "type": "string"
                 },
                 "description": "To a post-quantum device only: ML-DSA-87 by Sealish's ML-DSA key over the same ssmp/v2|resp|… string"
+              },
+              "X-SSMP-Mac": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "HMAC (base64url) of the same response string under the device's request key: HMAC-SHA256, or HMAC-SHA384 to a post-quantum device"
               }
             }
           },
@@ -617,6 +653,9 @@
           },
           {
             "$ref": "#/components/parameters/SignaturePq"
+          },
+          {
+            "$ref": "#/components/parameters/Mac"
           }
         ],
         "responses": {
@@ -641,6 +680,12 @@
                   "type": "string"
                 },
                 "description": "To a post-quantum device only: ML-DSA-87 by Sealish's ML-DSA key over the same ssmp/v2|resp|… string"
+              },
+              "X-SSMP-Mac": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "HMAC (base64url) of the same response string under the device's request key: HMAC-SHA256, or HMAC-SHA384 to a post-quantum device"
               }
             }
           },
@@ -694,6 +739,9 @@
           },
           {
             "$ref": "#/components/parameters/SignaturePq"
+          },
+          {
+            "$ref": "#/components/parameters/Mac"
           }
         ],
         "responses": {
@@ -718,6 +766,12 @@
                   "type": "string"
                 },
                 "description": "To a post-quantum device only: ML-DSA-87 by Sealish's ML-DSA key over the same ssmp/v2|resp|… string"
+              },
+              "X-SSMP-Mac": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "HMAC (base64url) of the same response string under the device's request key: HMAC-SHA256, or HMAC-SHA384 to a post-quantum device"
               }
             }
           },
@@ -773,6 +827,9 @@
             "$ref": "#/components/parameters/SignaturePq"
           },
           {
+            "$ref": "#/components/parameters/Mac"
+          },
+          {
             "$ref": "#/components/parameters/profile"
           }
         ],
@@ -798,6 +855,12 @@
                   "type": "string"
                 },
                 "description": "To a post-quantum device only: ML-DSA-87 by Sealish's ML-DSA key over the same ssmp/v2|resp|… string"
+              },
+              "X-SSMP-Mac": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "HMAC (base64url) of the same response string under the device's request key: HMAC-SHA256, or HMAC-SHA384 to a post-quantum device"
               }
             }
           },
@@ -881,6 +944,9 @@
             "$ref": "#/components/parameters/SignaturePq"
           },
           {
+            "$ref": "#/components/parameters/Mac"
+          },
+          {
             "$ref": "#/components/parameters/profile"
           }
         ],
@@ -906,6 +972,12 @@
                   "type": "string"
                 },
                 "description": "To a post-quantum device only: ML-DSA-87 by Sealish's ML-DSA key over the same ssmp/v2|resp|… string"
+              },
+              "X-SSMP-Mac": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "HMAC (base64url) of the same response string under the device's request key: HMAC-SHA256, or HMAC-SHA384 to a post-quantum device"
               }
             }
           },
@@ -981,6 +1053,9 @@
             "$ref": "#/components/parameters/SignaturePq"
           },
           {
+            "$ref": "#/components/parameters/Mac"
+          },
+          {
             "$ref": "#/components/parameters/profile"
           }
         ],
@@ -1006,6 +1081,12 @@
                   "type": "string"
                 },
                 "description": "To a post-quantum device only: ML-DSA-87 by Sealish's ML-DSA key over the same ssmp/v2|resp|… string"
+              },
+              "X-SSMP-Mac": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "HMAC (base64url) of the same response string under the device's request key: HMAC-SHA256, or HMAC-SHA384 to a post-quantum device"
               }
             }
           },
@@ -1071,6 +1152,9 @@
             "$ref": "#/components/parameters/SignaturePq"
           },
           {
+            "$ref": "#/components/parameters/Mac"
+          },
+          {
             "$ref": "#/components/parameters/profile"
           },
           {
@@ -1102,6 +1186,12 @@
                   "type": "string"
                 },
                 "description": "To a post-quantum device only: ML-DSA-87 by Sealish's ML-DSA key over the same ssmp/v2|resp|… string"
+              },
+              "X-SSMP-Mac": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "HMAC (base64url) of the same response string under the device's request key: HMAC-SHA256, or HMAC-SHA384 to a post-quantum device"
               }
             }
           },
@@ -1177,6 +1267,9 @@
             "$ref": "#/components/parameters/SignaturePq"
           },
           {
+            "$ref": "#/components/parameters/Mac"
+          },
+          {
             "$ref": "#/components/parameters/profile"
           },
           {
@@ -1211,6 +1304,12 @@
                   "type": "string"
                 },
                 "description": "To a post-quantum device only: ML-DSA-87 by Sealish's ML-DSA key over the same ssmp/v2|resp|… string"
+              },
+              "X-SSMP-Mac": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "HMAC (base64url) of the same response string under the device's request key: HMAC-SHA256, or HMAC-SHA384 to a post-quantum device"
               }
             }
           },
@@ -1286,6 +1385,9 @@
             "$ref": "#/components/parameters/SignaturePq"
           },
           {
+            "$ref": "#/components/parameters/Mac"
+          },
+          {
             "$ref": "#/components/parameters/profile"
           },
           {
@@ -1314,6 +1416,12 @@
                   "type": "string"
                 },
                 "description": "To a post-quantum device only: ML-DSA-87 by Sealish's ML-DSA key over the same ssmp/v2|resp|… string"
+              },
+              "X-SSMP-Mac": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "HMAC (base64url) of the same response string under the device's request key: HMAC-SHA256, or HMAC-SHA384 to a post-quantum device"
               }
             }
           },
@@ -1377,6 +1485,9 @@
             "$ref": "#/components/parameters/SignaturePq"
           },
           {
+            "$ref": "#/components/parameters/Mac"
+          },
+          {
             "$ref": "#/components/parameters/profile"
           },
           {
@@ -1405,6 +1516,12 @@
                   "type": "string"
                 },
                 "description": "To a post-quantum device only: ML-DSA-87 by Sealish's ML-DSA key over the same ssmp/v2|resp|… string"
+              },
+              "X-SSMP-Mac": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "HMAC (base64url) of the same response string under the device's request key: HMAC-SHA256, or HMAC-SHA384 to a post-quantum device"
               }
             }
           },
@@ -1510,6 +1627,9 @@
             "$ref": "#/components/parameters/SignaturePq"
           },
           {
+            "$ref": "#/components/parameters/Mac"
+          },
+          {
             "$ref": "#/components/parameters/profile"
           }
         ],
@@ -1535,6 +1655,12 @@
                   "type": "string"
                 },
                 "description": "To a post-quantum device only: ML-DSA-87 by Sealish's ML-DSA key over the same ssmp/v2|resp|… string"
+              },
+              "X-SSMP-Mac": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "HMAC (base64url) of the same response string under the device's request key: HMAC-SHA256, or HMAC-SHA384 to a post-quantum device"
               }
             }
           },
@@ -1650,6 +1776,9 @@
             "$ref": "#/components/parameters/SignaturePq"
           },
           {
+            "$ref": "#/components/parameters/Mac"
+          },
+          {
             "$ref": "#/components/parameters/profile"
           },
           {
@@ -1681,6 +1810,12 @@
                   "type": "string"
                 },
                 "description": "To a post-quantum device only: ML-DSA-87 by Sealish's ML-DSA key over the same ssmp/v2|resp|… string"
+              },
+              "X-SSMP-Mac": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "HMAC (base64url) of the same response string under the device's request key: HMAC-SHA256, or HMAC-SHA384 to a post-quantum device"
               }
             }
           },
@@ -1756,6 +1891,9 @@
             "$ref": "#/components/parameters/SignaturePq"
           },
           {
+            "$ref": "#/components/parameters/Mac"
+          },
+          {
             "$ref": "#/components/parameters/profile"
           },
           {
@@ -1785,6 +1923,12 @@
                   "type": "string"
                 },
                 "description": "To a post-quantum device only: ML-DSA-87 by Sealish's ML-DSA key over the same ssmp/v2|resp|… string"
+              },
+              "X-SSMP-Mac": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "HMAC (base64url) of the same response string under the device's request key: HMAC-SHA256, or HMAC-SHA384 to a post-quantum device"
               }
             }
           },
@@ -1850,6 +1994,9 @@
             "$ref": "#/components/parameters/SignaturePq"
           },
           {
+            "$ref": "#/components/parameters/Mac"
+          },
+          {
             "$ref": "#/components/parameters/profile"
           },
           {
@@ -1881,6 +2028,12 @@
                   "type": "string"
                 },
                 "description": "To a post-quantum device only: ML-DSA-87 by Sealish's ML-DSA key over the same ssmp/v2|resp|… string"
+              },
+              "X-SSMP-Mac": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "HMAC (base64url) of the same response string under the device's request key: HMAC-SHA256, or HMAC-SHA384 to a post-quantum device"
               }
             }
           },
@@ -2007,6 +2160,9 @@
             "$ref": "#/components/parameters/SignaturePq"
           },
           {
+            "$ref": "#/components/parameters/Mac"
+          },
+          {
             "$ref": "#/components/parameters/profile"
           },
           {
@@ -2035,6 +2191,12 @@
                   "type": "string"
                 },
                 "description": "To a post-quantum device only: ML-DSA-87 by Sealish's ML-DSA key over the same ssmp/v2|resp|… string"
+              },
+              "X-SSMP-Mac": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "HMAC (base64url) of the same response string under the device's request key: HMAC-SHA256, or HMAC-SHA384 to a post-quantum device"
               }
             }
           },
@@ -2826,6 +2988,15 @@
           "type": "string"
         },
         "description": "Post-quantum devices only, and required for them: ML-DSA-87 (base64url) by the device's ML-DSA key over the same ssmp/v2|req|… string"
+      },
+      "Mac": {
+        "name": "X-SSMP-Mac",
+        "in": "header",
+        "required": true,
+        "schema": {
+          "type": "string"
+        },
+        "description": "HMAC (base64url) of the same request string under the device's request key from pairing: HMAC-SHA256 over the ssmp/v1 string, or HMAC-SHA384 over the ssmp/v2 string for a post-quantum device. Missing: 401 mac_required; wrong: 401 bad_mac"
       },
       "Token": {
         "name": "X-SSMP-Token",

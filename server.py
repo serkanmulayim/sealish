@@ -40,6 +40,7 @@ NONCE_HEADER = "X-SSMP-Nonce"  # signed calls: a random value used once
 SIGNATURE_HEADER = "X-SSMP-Signature"  # ECDSA signature of a request (by the app) or of an answer (by Sealish)
 PQ_SIGNATURE_HEADER = "X-SSMP-Signature-PQ"  # post-quantum devices: the ML-DSA-87 signature next to the ECDSA one
 TOKEN_HEADER = "X-SSMP-Token"  # unsigned calls, when Sealish has a passphrase: the token of that one call
+MAC_HEADER = "X-SSMP-Mac"  # signed calls and their answers: the HMAC under the device's request key
 UNSIGNED_PATHS = tuple(r.path for r in ROUTES if not r.signed)  # the only requests without signing
 HUB_VERSION = 2  # interface between the shared hub and each profile's plugin copy
 # Answer to a P-256-only pairing request when the setup setting refuses such phones (error code pq_required).
@@ -451,9 +452,9 @@ class Hub:
 
     @web.middleware
     async def _auth(self, request: web.Request, handler):
-        """Check the request signature and the app's protocol (health, pq-keys and pair: the passphrase
-        token instead, when a passphrase is set; health may also come signed by a paired device). The response is signed only when the
-        request's own signature was valid."""
+        """Check the request's MAC and signature and the app's protocol (health, pq-keys and pair: the passphrase
+        token instead, when a passphrase is set; health may also come signed by a paired device). The response is
+        signed, and carries its MAC, only when the request's own MAC and signature were valid."""
         problem = _protocol_problem(request.headers.get(PROTOCOL_HEADER, "")) if request.path != "/v1/health" else None
         signed_health = request.path == "/v1/health" and DEVICE_HEADER in request.headers  # a paired app's check
         if request.path in UNSIGNED_PATHS and not signed_health:
@@ -478,8 +479,10 @@ class Hub:
         if device["pq"]:
             text = crypto.pq_response_string(nonce, response.status, body)
             response.headers[PQ_SIGNATURE_HEADER] = crypto.mldsa_sign(keyring.pq_dsa, text)
+            response.headers[MAC_HEADER] = crypto.pq_mac(device["request_key"], text)
         else:
             text = crypto.response_string(nonce, response.status, body)
+            response.headers[MAC_HEADER] = crypto.mac(device["request_key"], text)
         response.headers[SIGNATURE_HEADER] = crypto.ecdsa_sign(keyring.static, text)
         return _headers(response)
 
@@ -536,9 +539,9 @@ class Hub:
 
     async def _check(self, request: web.Request, nonce: str, problem: Optional[tuple[str, str]] = None
                      ) -> tuple[Optional[dict[str, Any]], Optional[web.Response], bool]:
-        """(device, None, True) when the call is signed by a paired device, speaks a served protocol, is fresh,
-        new and not revoked; otherwise (device or None, the refusal, proven). ``proven``: the request's
-        signature was valid, so the refusal is signed. ``problem``: the protocol refusal (code, message), if any."""
+        """(device, None, True) when the call is signed by a paired device and carries its MAC, speaks a served
+        protocol, is fresh, new and not revoked; otherwise (device or None, the refusal, proven). ``proven``: the
+        request's MAC and signature were valid, so the refusal is signed. ``problem``: the protocol refusal (code, message), if any."""
         h = request.headers
         device_id, timestamp, signature = h.get(DEVICE_HEADER, ""), h.get(TIME_HEADER, ""), h.get(SIGNATURE_HEADER, "")
         outdated = _error(426, *problem) if problem else None  # said instead of a signature refusal: more useful
@@ -562,20 +565,28 @@ class Hub:
                 return device, too_big, False
             chunks.append(chunk)
         body = request[BODY_KEY] = b"".join(chunks)
+        mac = h.get(MAC_HEADER, "")
+        if device["pq"] and not h.get(PQ_SIGNATURE_HEADER, ""):
+            return device, outdated or _error(401, "pq_signature_required", "This device paired in post-quantum "
+                                              "mode: every call needs its ML-DSA signature too."), False
+        if not mac:
+            return device, outdated or _error(401, "mac_required", "Every call needs its MAC."), False
+        if device["request_key"] is None:  # paired before request keys: it pairs again
+            return device, outdated or _error(401, "unauthorized", "Unknown device; pair it again."), False
+        text = (crypto.pq_request_string if device["pq"] else crypto.request_string)(
+            request.method, request.raw_path, timestamp, nonce, body)
+        # The MAC first: it costs the least, and it is the check that no broken public-key algorithm passes.
+        if not crypto.mac_ok(device["request_key"], text, mac, device["pq"]):
+            return device, outdated or _error(401, "bad_mac", "The request's MAC does not match."), False
         if device["pq"]:
             # No downgrade: a post-quantum device is accepted only with both signatures over the ssmp/v2 string.
-            text = crypto.pq_request_string(request.method, request.raw_path, timestamp, nonce, body)
             pq_signature = h.get(PQ_SIGNATURE_HEADER, "")
-            if not pq_signature:
-                return device, outdated or _error(401, "pq_signature_required", "This device paired in post-quantum "
-                                                  "mode: every call needs its ML-DSA signature too."), False
             if not (crypto.ecdsa_ok(device["sign_public"], text, signature)
                     and crypto.mldsa_ok(device["dsa_public"], text, pq_signature)):
                 return device, outdated or _error(401, "bad_signature", "The request signatures do not match."), False
-        elif not crypto.ecdsa_ok(device["sign_public"], crypto.request_string(
-                request.method, request.raw_path, timestamp, nonce, body), signature):
+        elif not crypto.ecdsa_ok(device["sign_public"], text, signature):
             return device, outdated or _error(401, "bad_signature", "The request signature does not match."), False
-        # From here on the caller holds this device's key(s): every refusal below is signed.
+        # From here on the caller holds this device's keys: every refusal below is signed and carries the MAC.
         if outdated:
             return device, outdated, True
         if device["revoked"]:
@@ -701,8 +712,12 @@ class Hub:
             answer["pq"] = {"ct": crypto.b64e(server_kem_ct)}
             resp_key = crypto.pq_pair_resp_key(es, ee, ps, pe, psk)
             resp_aad = crypto.pq_pair_resp_aad(app_epk, server_epk, kem_ct, kem_epk, answer["pq"]["ct"], caps)
+            request_key = crypto.pq_request_key(es, ee, ps, pe, psk)
         else:
             resp_key, resp_aad = crypto.pair_resp_key(es, ee, psk), crypto.pair_resp_aad(app_epk, server_epk)
+            request_key = crypto.request_key(es, ee, psk)
+        # Both sides derive the request key; it is never sent. Every later call of this device needs its MAC.
+        self.devices.set_request_key(device_id, request_key)
         payload = {"device_id": device_id, **self._wrapped_keys(device_id, agree_public, kem_public)}
         answer["box"] = crypto.b64e(crypto.seal(resp_key, json.dumps(payload).encode(), resp_aad))
         logger.info("sealish: paired device %s (%s, %s)", device_id[:8], clean_name(device_name, 40),

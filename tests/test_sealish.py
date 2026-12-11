@@ -1483,15 +1483,17 @@ def test_requests_are_signed_both_ways(env, monkeypatch, capsys):
                     """Signature headers as an app makes them (optionally with a chosen time, nonce or device)."""
                     timestamp = timestamp or str(int(time.time()))
                     nonce = nonce or c.b64e(os.urandom(16))
+                    signed = c.request_string(method, path, timestamp, nonce, body)
                     return {"X-SSMP-Protocol": "1", "X-SSMP-Device": device or app.device_id,
                             "X-SSMP-Time": timestamp, "X-SSMP-Nonce": nonce,
-                            "X-SSMP-Signature": c.ecdsa_sign(app.sign_key, c.request_string(method, path, timestamp,
-                                                                                          nonce, body))}
+                            "X-SSMP-Signature": c.ecdsa_sign(app.sign_key, signed),
+                            "X-SSMP-Mac": c.mac(app.request_key, signed)}
 
                 def answer_ok(r, h):
-                    """True when the answer carries Sealish's signature for this request."""
-                    return c.ecdsa_ok(app.server_key, c.response_string(h["X-SSMP-Nonce"], r.status_code,
-                                                                             r.content), r.headers.get("X-SSMP-Signature", ""))
+                    """True when the answer carries Sealish's signature and this device's MAC for this request."""
+                    answer = c.response_string(h["X-SSMP-Nonce"], r.status_code, r.content)
+                    return (c.ecdsa_ok(app.server_key, answer, r.headers.get("X-SSMP-Signature", ""))
+                            and c.mac_ok(app.request_key, answer, r.headers.get("X-SSMP-Mac", ""), False))
 
                 h = headers("GET", "/v1/profiles")
                 first = await raw.get("/v1/profiles", headers=h)
@@ -1502,16 +1504,57 @@ def test_requests_are_signed_both_ways(env, monkeypatch, capsys):
                 # The same signed request again: a replay.
                 again = await raw.get("/v1/profiles", headers=h)
                 assert again.status_code == 401 and again.json()["error"]["code"] == "replayed" and answer_ok(again, h)
-                # A changed body or path: the signature no longer matches.
+                # A changed body or path: the MAC (checked first) no longer matches.
                 path = "/v1/p/default/cards/" + "x" * 12 + "/answer"
                 h = headers("POST", path, b'{"value":"yes"}')
                 changed = await raw.post(path, content=b'{"value":"no"}', headers=h)
-                assert changed.status_code == 401 and changed.json()["error"]["code"] == "bad_signature"
-                # Not signed: this caller did not show the device's key, so Sealish signs nothing for its nonce.
-                assert "X-SSMP-Signature" not in changed.headers
+                assert changed.status_code == 401 and changed.json()["error"]["code"] == "bad_mac"
+                # Not signed: this caller did not show the device's keys, so Sealish signs nothing for its nonce.
+                assert "X-SSMP-Signature" not in changed.headers and "X-SSMP-Mac" not in changed.headers
                 h = headers("GET", "/v1/p/default/commands")
                 moved = await raw.get("/v1/profiles", headers=h)
-                assert moved.json()["error"]["code"] == "bad_signature"
+                assert moved.json()["error"]["code"] == "bad_mac"
+                # With the right MAC for the call that is sent, a signature made for another call is refused.
+                right = headers("GET", "/v1/profiles", timestamp=h["X-SSMP-Time"], nonce=h["X-SSMP-Nonce"])
+                moved = await raw.get("/v1/profiles", headers={**h, "X-SSMP-Mac": right["X-SSMP-Mac"]})
+                assert moved.json()["error"]["code"] == "bad_signature" and "X-SSMP-Mac" not in moved.headers
+                # Without the MAC, although the signature is valid: refused, and nothing is signed.
+                h = headers("GET", "/v1/profiles")
+                del h["X-SSMP-Mac"]
+                missing = await raw.get("/v1/profiles", headers=h)
+                assert missing.status_code == 401 and missing.json()["error"]["code"] == "mac_required"
+                assert "X-SSMP-Signature" not in missing.headers and "X-SSMP-Mac" not in missing.headers
+                # A MAC that is not this call's under this device's key. The last three are made by someone who
+                # can sign as the device but does not have its request key.
+                other = headers("GET", "/v1/health")["X-SSMP-Mac"]
+                for name, forged in (("not base64url", "not a mac!"), ("random", c.b64e(os.urandom(32))),
+                                     ("another call's", other), ("cut short", other[:20]),
+                                     ("the HMAC-SHA384 form", None), ("another key", None), ("an empty key", None)):
+                    h = headers("GET", "/v1/profiles")
+                    signed = c.request_string("GET", "/v1/profiles", h["X-SSMP-Time"], h["X-SSMP-Nonce"], b"")
+                    forged = forged or {"the HMAC-SHA384 form": c.pq_mac(app.request_key, signed),
+                                        "another key": c.mac(os.urandom(32), signed), "an empty key": c.mac(b"", signed)}[name]
+                    r = await raw.get("/v1/profiles", headers={**h, "X-SSMP-Mac": forged})
+                    assert r.status_code == 401 and r.json()["error"]["code"] == "bad_mac", name
+                    assert "X-SSMP-Signature" not in r.headers and "X-SSMP-Mac" not in r.headers
+                # A refused MAC used no nonce up, and the answer's MAC is this device's alone.
+                h = headers("GET", "/v1/profiles")
+                good = await raw.get("/v1/profiles", headers=h)
+                assert good.status_code == 200 and answer_ok(good, h)
+                answer = c.response_string(h["X-SSMP-Nonce"], 200, good.content)
+                assert not c.mac_ok(os.urandom(32), answer, good.headers["X-SSMP-Mac"], False)
+                assert good.headers["X-SSMP-Mac"] != h["X-SSMP-Mac"]  # an answer's MAC is not its request's
+                # The request key is kept sealed, and a device without one (paired before request keys) is refused.
+                store = adapter._hub.devices
+                kept = store._db.execute("SELECT request_key FROM devices WHERE id = ?", (app.device_id,)).fetchone()[0]
+                assert store.device(app.device_id)["request_key"] == app.request_key and app.request_key not in bytes(kept)
+                store._db.execute("UPDATE devices SET request_key = NULL WHERE id = ?", (app.device_id,))
+                h = headers("GET", "/v1/profiles")
+                bare = await raw.get("/v1/profiles", headers=h)
+                assert bare.status_code == 401 and bare.json()["error"]["code"] == "unauthorized"
+                assert "X-SSMP-Signature" not in bare.headers
+                store.set_request_key(app.device_id, app.request_key)
+                assert (await http.get("/v1/profiles")).status_code == 200
                 # A clock more than 5 minutes off: refused, with Sealish's time so the app can adjust.
                 h = headers("GET", "/v1/profiles", timestamp=str(int(time.time()) - 1000))
                 stale = await raw.get("/v1/profiles", headers=h)
@@ -2560,8 +2603,11 @@ def test_post_quantum_is_never_downgraded(env, monkeypatch, capsys):
                     """Signature headers for GET /v1/profiles: optionally without or with a wrong part."""
                     stamp, nonce = str(int(time.time())), c.b64e(os.urandom(16))
                     text_ = (text_fn or c.pq_request_string)("GET", "/v1/profiles", stamp, nonce, b"")
+                    # The MAC is always the right one, so these cases reach the signature checks.
                     h = {"X-SSMP-Protocol": "1", "X-SSMP-Device": device or app.device_id, "X-SSMP-Time": stamp,
                          "X-SSMP-Nonce": nonce,
+                         "X-SSMP-Mac": c.pq_mac(app.request_key, c.pq_request_string("GET", "/v1/profiles", stamp,
+                                                                                  nonce, b"")),
                          "X-SSMP-Signature": c.ecdsa_sign(app.sign_key if ecdsa else ec.generate_private_key(
                              ec.SECP256R1()), text_)}
                     if pq:
@@ -2572,11 +2618,13 @@ def test_post_quantum_is_never_downgraded(env, monkeypatch, capsys):
                     """True when the answer carries both of Sealish's signatures over the ssmp/v2 string."""
                     answer = c.pq_response_string(h["X-SSMP-Nonce"], r.status_code, r.content)
                     return (c.ecdsa_ok(app.server_key, answer, r.headers.get("X-SSMP-Signature", ""))
-                            and c.mldsa_ok(app.server_dsa, answer, r.headers.get("X-SSMP-Signature-PQ", "")))
+                            and c.mldsa_ok(app.server_dsa, answer, r.headers.get("X-SSMP-Signature-PQ", ""))
+                            and c.mac_ok(app.request_key, answer, r.headers.get("X-SSMP-Mac", ""), True))
 
                 def unsigned(r) -> bool:
-                    """True when the answer carries neither of Sealish's signatures."""
-                    return "X-SSMP-Signature" not in r.headers and "X-SSMP-Signature-PQ" not in r.headers
+                    """True when the answer carries neither of Sealish's signatures and no MAC."""
+                    return not any(name in r.headers for name in ("X-SSMP-Signature", "X-SSMP-Signature-PQ",
+                                                                  "X-SSMP-Mac"))
 
                 h = headers(True)
                 good = await raw.get("/v1/profiles", headers=h)
@@ -2592,6 +2640,21 @@ def test_post_quantum_is_never_downgraded(env, monkeypatch, capsys):
                 for h in (headers(True, dsa_key=other_dsa), headers(True, ecdsa=False), headers(True, c.request_string)):
                     r = await raw.get("/v1/profiles", headers=h)
                     assert r.status_code == 401 and r.json()["error"]["code"] == "bad_signature" and unsigned(r)
+                # The MAC of a post-quantum device is HMAC-SHA384 over the ssmp/v2 string under its request key:
+                # without it, or with any other value, both valid signatures do not pass.
+                h = headers(True)
+                del h["X-SSMP-Mac"]
+                r = await raw.get("/v1/profiles", headers=h)
+                assert r.status_code == 401 and r.json()["error"]["code"] == "mac_required" and unsigned(r)
+                for name in ("random", "sha256", "v1 string", "another key"):
+                    h = headers(True)
+                    v2 = c.pq_request_string("GET", "/v1/profiles", h["X-SSMP-Time"], h["X-SSMP-Nonce"], b"")
+                    v1 = c.request_string("GET", "/v1/profiles", h["X-SSMP-Time"], h["X-SSMP-Nonce"], b"")
+                    h["X-SSMP-Mac"] = {"random": c.b64e(os.urandom(48)), "sha256": c.mac(app.request_key, v2),
+                                       "v1 string": c.pq_mac(app.request_key, v1),
+                                       "another key": c.pq_mac(os.urandom(32), v2)}[name]
+                    r = await raw.get("/v1/profiles", headers=h)
+                    assert r.status_code == 401 and r.json()["error"]["code"] == "bad_mac" and unsigned(r), name
                 # An unknown device that sends the post-quantum header gets a refusal without any signature.
                 h = headers(True, device="unknown-device")
                 r = await raw.get("/v1/profiles", headers=h)
@@ -2599,8 +2662,8 @@ def test_post_quantum_is_never_downgraded(env, monkeypatch, capsys):
                 # A P-256 device is answered as before: one signature over the ssmp/v1 string.
                 assert "X-SSMP-Signature-PQ" not in (await http2.get("/v1/profiles")).headers
 
-                # 4. An answer with only one signature (either one removed on the way): the app refuses it.
-                for header in ("X-SSMP-Signature-PQ", "X-SSMP-Signature"):
+                # 4. An answer with only one signature, or without its MAC (removed on the way): the app refuses it.
+                for header in ("X-SSMP-Signature-PQ", "X-SSMP-Signature", "X-SSMP-Mac"):
                     http.event_hooks["response"] = [lambda response, header=header: _strip(response, header)]
                     with pytest.raises(c.CryptoError):
                         await http.get("/v1/profiles")
