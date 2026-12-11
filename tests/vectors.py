@@ -376,9 +376,15 @@ def build(c, previous: dict | None = None) -> dict:
     # mixed into both pairing keys; the QR carries the passphrase flag and the salt.
     phrase, salt = "  Çok gizli parola ﬁ 7 ", _hex(220, 16)
     psk = c.passphrase_key(phrase, salt)
+    token_nonce = c.b64e(_hex(210, 16))
     v["passphrase"] = {
         "passphrase": phrase, "normalized": "Çok gizli parola fi 7", "salt": salt.hex(),
-        "iterations": c.PASSPHRASE_ITERATIONS, "key": psk.hex(), "api_token": c.api_token(psk),
+        "iterations": c.PASSPHRASE_ITERATIONS, "key": psk.hex(), "token_key": c.token_key(psk).hex(),
+        # The token of one unsigned call: an HMAC under the token key over a string with a time and a nonce.
+        "token_request": {
+            "method": "GET", "path": "/v1/pq-keys", "time": "1000", "nonce": token_nonce, "body": "",
+            "string": c.open_string("GET", "/v1/pq-keys", "1000", token_nonce, b""),
+            "token": c.request_token(psk, "GET", "/v1/pq-keys", "1000", token_nonce, b"")},
         "req_key": c.pair_req_key(es, psk).hex(), "resp_key": c.pair_resp_key(es, ee, psk).hex(),
         "req_box": c.b64e(c.seal(c.pair_req_key(es, psk), req.encode(), c.pair_req_aad(app_epk), _hex(130, 12))),
         "resp_box": c.b64e(c.seal(c.pair_resp_key(es, ee, psk), resp.encode(), c.pair_resp_aad(app_epk, server_epk),

@@ -39,7 +39,7 @@ TIME_HEADER = "X-SSMP-Time"  # signed calls: Unix time in seconds when the app s
 NONCE_HEADER = "X-SSMP-Nonce"  # signed calls: a random value used once
 SIGNATURE_HEADER = "X-SSMP-Signature"  # ECDSA signature of a request (by the app) or of an answer (by Sealish)
 PQ_SIGNATURE_HEADER = "X-SSMP-Signature-PQ"  # post-quantum devices: the ML-DSA-87 signature next to the ECDSA one
-TOKEN_HEADER = "X-SSMP-Token"  # unsigned calls, when Sealish has a passphrase: the token derived from it
+TOKEN_HEADER = "X-SSMP-Token"  # unsigned calls, when Sealish has a passphrase: the token of that one call
 UNSIGNED_PATHS = tuple(r.path for r in ROUTES if not r.signed)  # the only requests without signing
 HUB_VERSION = 2  # interface between the shared hub and each profile's plugin copy
 # Answer to a P-256-only pairing request when the setup setting refuses such phones (error code pq_required).
@@ -390,7 +390,7 @@ class Hub:
         # Python's ssl for the whole process). Sealish keeps running; the error says what to do.
         passphrase = load_passphrase()
         self.tls_problem = await crypto.https_self_check(host, self.port, self.devices.keyring.tls_path,
-                                                         token=crypto.api_token(passphrase[1]) if passphrase else "")
+                                                         psk=passphrase[1] if passphrase else b"")
         if self.tls_problem:
             logger.error("[Sealish] HTTPS self-check failed: %s. Apps cannot connect. Run `hermes sealish status` to "
                          "check again after a fix.", self.tls_problem)
@@ -451,21 +451,16 @@ class Hub:
 
     @web.middleware
     async def _auth(self, request: web.Request, handler):
-        """Check the request signature and the app's protocol (health and pair: the passphrase token instead, when
-        a passphrase is set; health may also come signed by a paired device). The response is signed only when the
+        """Check the request signature and the app's protocol (health, pq-keys and pair: the passphrase
+        token instead, when a passphrase is set; health may also come signed by a paired device). The response is signed only when the
         request's own signature was valid."""
         problem = _protocol_problem(request.headers.get(PROTOCOL_HEADER, "")) if request.path != "/v1/health" else None
         signed_health = request.path == "/v1/health" and DEVICE_HEADER in request.headers  # a paired app's check
         if request.path in UNSIGNED_PATHS and not signed_health:
             if problem:
                 return _headers(_error(426, *problem))
-            token = request.headers.get(TOKEN_HEADER, "")
-            if not _token_ok(token):
-                # Before any pairing attempt is counted: a caller without the token cannot use those up.
-                if token and self._too_many_wrong_tokens():
-                    return _headers(_error(429, "rate_limited", "Too many wrong passphrases; wait a minute."))
-                return _headers(_error(403, "passphrase_required", "This Sealish asks for its pairing passphrase."))
-            return _headers(await _run(handler, request))
+            refusal = await self._token_refusal(request)
+            return _headers(refusal or await _run(handler, request))
         nonce = request.headers.get(NONCE_HEADER, "")
         device, refusal, proven = await self._check(request, nonce, problem)
         if refusal is None:
@@ -487,6 +482,46 @@ class Hub:
             text = crypto.response_string(nonce, response.status, body)
         response.headers[SIGNATURE_HEADER] = crypto.ecdsa_sign(keyring.static, text)
         return _headers(response)
+
+    async def _token_refusal(self, request: web.Request) -> Optional[web.Response]:
+        """The refusal of an unsigned call, or None when it may run: Sealish has no passphrase, or the call carries
+        the passphrase's token for exactly this call, with a current time and a nonce that was not used before."""
+        passphrase = load_passphrase()
+        if passphrase is None:
+            return None
+        h = request.headers
+        token, timestamp, nonce = h.get(TOKEN_HEADER, ""), h.get(TIME_HEADER, ""), h.get(NONCE_HEADER, "")
+        required = _error(403, "passphrase_required", "This Sealish asks for its pairing passphrase.")
+        if not token:
+            return required  # not a guess: not counted
+        # The token covers the body, so it is read here (at most a JSON call's size) and kept for the handler.
+        too_big = _error(413, "too_big", "The request is too big.")
+        if request.content_length is not None and request.content_length > MAX_BODY_BYTES:
+            return too_big
+        # Read to the end: one read() returns only what has arrived so far.
+        chunks, total = [], 0
+        async for chunk in request.content.iter_chunked(64 * 1024):
+            total += len(chunk)
+            if total > MAX_BODY_BYTES:
+                return too_big
+            chunks.append(chunk)
+        body = request[BODY_KEY] = b"".join(chunks)
+        right = (timestamp.isdigit() and NONCE_RE.fullmatch(nonce) and hmac.compare_digest(
+            token.encode(), crypto.request_token(passphrase[1], request.method, request.raw_path, timestamp, nonce,
+                                                 body).encode()))
+        if not right:
+            # Before any pairing attempt is counted: a caller without the passphrase cannot use those up.
+            if self._too_many_wrong_tokens():
+                return _error(429, "rate_limited", "Too many wrong passphrases; wait a minute.")
+            return required
+        now = time.time()
+        if abs(now - int(timestamp)) > crypto.REQUEST_WINDOW_S:
+            return web.json_response({"error": {"code": "bad_time", "message": "The phone's clock differs from "
+                                      "this Sealish's by more than 5 minutes."}, "server_time": int(now)}, status=401)
+        # Recorded only after the token was right, so a caller without the passphrase cannot fill the table.
+        if not self.devices.use_nonce("", nonce):
+            return _error(401, "replayed", "This request was already received.")
+        return None
 
     def _too_many_wrong_tokens(self) -> bool:
         """Count one wrong passphrase token; True when more than ``TOKEN_LIMIT`` came within its time. A request
@@ -740,12 +775,6 @@ def set_shared_hub(hub: Optional[Hub]) -> None:
     holder.hub = hub
 
 
-def _token_ok(token: str) -> bool:
-    """True when Sealish has no passphrase, or ``token`` is the one derived from it."""
-    passphrase = load_passphrase()
-    return passphrase is None or hmac.compare_digest(token.encode(), crypto.api_token(passphrase[1]).encode())
-
-
 def _protocol_problem(header: str) -> Optional[tuple[str, str]]:
     """(error code, message) when the app's protocol is not served here; None when it is."""
     try:
@@ -794,7 +823,7 @@ async def _json(request: web.Request) -> dict[str, Any]:
     """Request body as a JSON object (400 otherwise; 413 above the JSON size limit)."""
     if request.content_length is not None and request.content_length > MAX_BODY_BYTES:
         raise web.HTTPRequestEntityTooLarge(max_size=MAX_BODY_BYTES, actual_size=request.content_length)
-    if BODY_KEY in request:  # signed calls: the bytes the signature check read
+    if BODY_KEY in request:  # the bytes the signature check (or the token check) read
         raw = request[BODY_KEY]
     else:  # pairing (unsigned): read here, never more than the JSON limit (a body may come without a length)
         chunks, total = [], 0

@@ -639,9 +639,9 @@ def https_check_line(shared: dict) -> str:
     # On its own thread, so it works whether or not the caller already runs an event loop.
     with concurrent.futures.ThreadPoolExecutor(1) as pool:
         passphrase = load_passphrase()
-        token = crypto.api_token(passphrase[1]) if passphrase else ""
+        psk = passphrase[1] if passphrase else b""
         problem = pool.submit(asyncio.run, crypto.https_self_check(shared["host"], shared["port"], cert,
-                                                                    timeout=3.0, token=token)).result()
+                                                                    timeout=3.0, psk=psk)).result()
     if problem is None:
         return "passed"
     if problem.startswith("nothing answers"):

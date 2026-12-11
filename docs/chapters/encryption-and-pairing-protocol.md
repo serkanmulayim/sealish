@@ -258,8 +258,8 @@ Only the holder of the QR can build a request Sealish accepts, because only the 
 request. Without a passphrase, anyone who reaches the port can use up the
 [pairing attempts](api.md#6-errors-and-limits) of a minute, which all phones share. Whoever also knows `k` (it
 can be computed from a signed answer seen on the path) can send sealed requests with wrong codes: 5 of them end
-the open code. A [passphrase](#passphrase) stops both for a caller without its token, not for someone who read
-the token on the path.
+the open code. A [passphrase](#passphrase) stops both for a caller without the passphrase: a token read on the
+path passes no second request. 
 `ee` uses two keys that are discarded after pairing, so a later leak of `server_key.pem` does not open recorded
 pairings.
 
@@ -341,26 +341,34 @@ The passphrase is optional and is used only at pairing. It protects two things:
 | # | What it protects | How |
 |---|---|---|
 | 1 | The pairing boxes: a QR alone cannot pair | The passphrase key `p` is mixed into the keys that seal the pairing request and the pairing answer, in [either mode](#the-two-modes). A request sealed without `p` cannot be opened: `bad_passphrase`, counted like a wrong code |
-| 2 | The unsigned requests `health`, `pq-keys` and `pair` | They need `X-SSMP-Token: base64url(HKDF(p, "api-token"))`. Without it Sealish answers 403 `passphrase_required` before a pairing attempt is counted, so a caller without the token can't use up pairing attempts or codes |
+| 2 | The unsigned requests `health`, `pq-keys` and `pair` | They need a token that is made for one request (below). Without it Sealish answers 403 `passphrase_required` before a pairing attempt is counted, so a caller without the passphrase can't use up pairing attempts or codes |
 
-Limits of the token:
+**The token** of an unsigned request is three headers, the same in [either mode](#the-two-modes):
 
-- It is the same for every request until the passphrase changes, and it travels inside HTTPS only. Whoever can
-  read the connection ([an attacker who breaks elliptic-curve cryptography](security.md#26-an-attacker-who-can-break-elliptic-curve-cryptography),
-  or a TLS-terminating proxy) sees it once and passes this check from then on. Row 1 still holds for them: they
-  cannot open or make a pairing box without `p`.
-- Wrong tokens are limited: after 10 in a minute, from anywhere, further wrong ones get 429 `rate_limited`. The
-  right token and a request without a token are not limited.
+| Header | Value |
+|---|---|
+| `X-SSMP-Time` | Unix time in seconds |
+| `X-SSMP-Nonce` | 16 random bytes, base64url, never reused (16-64 characters of `[A-Za-z0-9_-]`) |
+| `X-SSMP-Token` | base64url of `HMAC-SHA384(HKDF(p, "api-token"), "ssmp/v2\|open\|<METHOD>\|<path?query as sent>\|<time>\|<nonce>\|<body hash>")`, with the base64url SHA-384 of the body |
+
+- It passes one request. Whoever reads it on the path
+  ([an attacker who breaks elliptic-curve cryptography](security.md#26-an-attacker-who-can-break-elliptic-curve-cryptography),
+  or a TLS-terminating proxy) cannot use it again: the same headers get 401 `replayed`, and on another request,
+  body, time or nonce the token is wrong.
+- A right token with a time more than 5 minutes off gets 401 `bad_time` with `server_time`.
+- A wrong token gets 403 `passphrase_required`. Wrong tokens are limited: after 10 in a minute, from anywhere,
+  further wrong ones get 429 `rate_limited`. The right token and a request without a token are not limited.
+- Sealish records a nonce only after the token was right.
 
 It encrypts nothing that is stored and nothing after pairing: KEKs, DEKs, messages and files do not depend on it.
-A paired app does not keep it; it signs `health` instead (no token; the answer is signed too). Changing or
-removing the passphrase therefore affects only later pairings.
+A paired app does not keep it; it signs `health` instead (no token; the answer is
+signed too). Changing or removing the passphrase therefore affects only later pairings.
 
 **Set it** with `hermes sealish setup` or `hermes sealish passphrase`. Sealish keeps only a random 16-byte salt and
 `p = PBKDF2-HMAC-SHA256(passphrase, salt, 600000 rounds, 32 bytes)`, over the UTF-8 of the passphrase's NFKC form
 without surrounding spaces. The QR carries the salt (flag bit 1); the app asks for the passphrase and derives `p`.
-Neither the passphrase nor `p` is sent. The token does not reveal the passphrase, and guessing the passphrase from
-it also needs the salt, which is only in the QR.
+Neither the passphrase nor `p` is sent. A token does not reveal the passphrase, and guessing the passphrase from
+one also needs the salt, which is only in the QR.
 
 ## 5. Key delivery
 

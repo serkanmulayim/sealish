@@ -30,7 +30,8 @@
 "Signed" requests carry the signature headers and get a signed response
 ([signed requests](encryption-and-pairing-protocol.md#6-signed-requests-and-responses); a request without a valid
 signature gets an [unsigned refusal](encryption-and-pairing-protocol.md#refusals)). When Sealish has a pairing
-passphrase, the unsigned ones also need `X-SSMP-Token` ([passphrase](encryption-and-pairing-protocol.md#passphrase));
+passphrase, the unsigned ones also need a token made for that one request: `X-SSMP-Token` with `X-SSMP-Time`
+and `X-SSMP-Nonce` ([passphrase](encryption-and-pairing-protocol.md#passphrase));
 a paired app signs `health` instead. The table shows [P-256 mode](encryption-and-pairing-protocol.md#the-two-modes);
 what post-quantum mode adds is listed under it.
 

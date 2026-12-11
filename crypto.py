@@ -11,6 +11,7 @@ agreement and ML-DSA-87 to every signature, derives with HKDF-SHA384, and names 
 import asyncio
 import base64
 import hashlib
+import hmac
 import json
 import os
 import secrets
@@ -67,10 +68,11 @@ def plain_ssl_context_class() -> type:
 
 
 async def https_self_check(host: str, port: int, cert_file: Path, timeout: float = 5.0,
-                           token: str = "") -> Optional[str]:
+                           psk: bytes = b"") -> Optional[str]:
     """One real HTTPS request to Sealish's own health endpoint; None when it answers with its own certificate,
     otherwise what failed, in words. Uses Python's own TLS (see [plain_ssl_context_class]), so a replaced
-    ``ssl`` module cannot hide a server-side failure. ``token``: the passphrase token, when one is set."""
+    ``ssl`` module cannot hide a server-side failure. ``psk``: the passphrase key, when a passphrase is set (the
+    request then carries its token)."""
     target = "127.0.0.1" if host in ("", "0.0.0.0") else host
     try:
         # Default client checks: the chain must lead to Sealish's own certificate, and the name must be TLS_NAME.
@@ -88,7 +90,8 @@ async def https_self_check(host: str, port: int, cert_file: Path, timeout: float
     except (OSError, asyncio.TimeoutError) as exc:
         return f"nothing answers on {target}:{port} ({exc or 'timed out'})"
     try:
-        token_line = f"X-SSMP-Token: {token}\r\n" if token else ""
+        token_line = "".join(f"{name}: {value}\r\n" for name, value in
+                             token_headers(psk, "GET", "/v1/health", b"").items()) if psk else ""
         writer.write(f"GET /v1/health HTTP/1.1\r\nHost: {TLS_NAME}\r\n{token_line}Connection: close\r\n\r\n".encode())
         await writer.drain()
         answer = await asyncio.wait_for(reader.read(64 * 1024), timeout)
@@ -262,10 +265,33 @@ def passphrase_key(passphrase: str, salt: bytes) -> bytes:
                       iterations=PASSPHRASE_ITERATIONS).derive(text)
 
 
-def api_token(psk: bytes) -> str:
-    """The token apps send (``X-SSMP-Token``) with unsigned calls when Sealish has a passphrase; derived from the
-    passphrase key, so it does not reveal the passphrase."""
-    return b64e(hkdf(psk, "api-token"))
+def token_key(psk: bytes) -> bytes:
+    """Key of the token of unsigned calls when Sealish has a passphrase; derived from the passphrase key, so a
+    token does not reveal the passphrase."""
+    return hkdf(psk, "api-token")
+
+
+def open_string(method: str, path: str, timestamp: str, nonce: str, body: bytes) -> str:
+    """What the token of one unsigned call covers (the same in both modes); ``path`` is the path and query as sent."""
+    return f"{PQ_V}|open|{method.upper()}|{path}|{timestamp}|{nonce}|{pq_body_hash(body)}"
+
+
+def request_token(psk: bytes, method: str, path: str, timestamp: str, nonce: str, body: bytes) -> str:
+    """The token of one unsigned call (``X-SSMP-Token``): HMAC-SHA384 under the token key. The time and the nonce
+    are in it, so a token read on the path passes no other call."""
+    return _hmac(token_key(psk), open_string(method, path, timestamp, nonce, body), hashlib.sha384)
+
+
+def token_headers(psk: bytes, method: str, path: str, body: bytes) -> dict[str, str]:
+    """The three headers an app adds to an unsigned call when the server has a passphrase."""
+    timestamp, nonce = str(int(time.time())), b64e(secrets.token_bytes(NONCE_BYTES))
+    return {"X-SSMP-Time": timestamp, "X-SSMP-Nonce": nonce,
+            "X-SSMP-Token": request_token(psk, method, path, timestamp, nonce, body)}
+
+
+def _hmac(key: bytes, text: str, digest: Any) -> str:
+    """base64url HMAC of ``text``."""
+    return b64e(hmac.new(key, text.encode(), digest).digest())
 
 
 def pair_req_key(es: bytes, psk: bytes = b"") -> bytes:

@@ -53,6 +53,7 @@ class App:
         self.caps = caps  # capabilities the app lists when pairing (crypto.PQ_CAPS); None = an older app, no list
         self.pq = False  # paired in post-quantum mode
         self.send_pq_signature = True  # tests turn it off to send only the ECDSA signature
+        self.token_psk = b""  # tests: a passphrase key used for the token only, not for the pairing boxes
         self.kem_key: Any = None  # post-quantum: the device's ML-KEM-1024 key (KEKs are also locked to it)
         self.dsa_key: Any = None  # post-quantum: the device's ML-DSA-87 key (also signs every call)
         self.server_dsa = b""  # post-quantum: Sealish's ML-DSA-87 public key, checked against the QR fingerprint
@@ -91,7 +92,12 @@ class App:
         data = self.parse(text)
         psk = self.c.passphrase_key(passphrase, data["s"]) if passphrase is not None and data["s"] else b""
         self.server_key = data["k"]
-        headers = {"X-SSMP-Token": self.c.api_token(psk)} if psk else {}
+
+        def token(method: str, path: str, body: bytes = b"") -> dict[str, str]:
+            """The token headers of one unsigned call, when the passphrase was typed."""
+            key = psk or self.token_psk
+            return self.c.token_headers(key, method, path, body) if key else {}
+
         eph = ec.generate_private_key(ec.SECP256R1())
         epk = self.c.b64e(self.c.public_bytes(eph))
         es = self.c.ecdh(eph, self.c.load_public(self.server_key))
@@ -104,7 +110,7 @@ class App:
         if pq:
             # Sealish's post-quantum keys are downloaded and must hash to the fingerprint from the QR; nothing is
             # sealed to them before that check.
-            r = await self.http.get("/v1/pq-keys", headers=headers)
+            r = await self.http.get("/v1/pq-keys", headers=token("GET", "/v1/pq-keys"))
             if r.status_code != 200:
                 return r
             keys = swap_keys(r.json()) if swap_keys else r.json()
@@ -125,7 +131,9 @@ class App:
         else:
             box = self.c.seal(self.c.pair_req_key(es, psk), json.dumps(fields).encode(), self.c.pair_req_aad(epk))
             body = {"epk": epk, "box": self.c.b64e(box)}
-        r = await self.http.post("/v1/pair", json=tamper(body) if tamper else body, headers=headers)
+        sent = json.dumps(tamper(body) if tamper else body).encode()
+        r = await self.http.post("/v1/pair", content=sent,
+                                 headers={"Content-Type": "application/json", **token("POST", "/v1/pair", sent)})
         if r.status_code != 200:
             return r
         resp = r.json()

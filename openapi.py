@@ -194,9 +194,16 @@ _PARAMS: dict[str, Any] = {
                     "description": "Post-quantum devices only, and required for them: ML-DSA-87 (base64url) by the "
                                    "device's ML-DSA key over the same ssmp/v2|req|… string"},
     "Token": {"name": "X-SSMP-Token", "in": "header", "required": False, "schema": _STR,
-              "description": "Only when Sealish has a pairing passphrase: base64url of HKDF(passphrase key, "
-                             "\"api-token\"). Without it, 403 passphrase_required. Health may instead be signed "
-                             "by a paired device, like the signed calls"},
+              "description": "Only when Sealish has a pairing passphrase: base64url of HMAC-SHA384(HKDF(passphrase "
+                             "key, \"api-token\"), ssmp/v2|open|METHOD|path?query|time|nonce|body hash), with the "
+                             "time and nonce of X-SSMP-Time and X-SSMP-Nonce and a SHA-384 body hash. Without it, "
+                             "403 passphrase_required. A token passes one request: a time more than 5 minutes off "
+                             "gets 401 bad_time, a nonce used before 401 replayed. Health may instead be signed by "
+                             "a paired device, like the signed calls"},
+    "TokenTime": {"name": "X-SSMP-Time", "in": "header", "required": False, "schema": _STR,
+                  "description": "With X-SSMP-Token: Unix time in seconds; within 5 minutes of Sealish's clock"},
+    "TokenNonce": {"name": "X-SSMP-Nonce", "in": "header", "required": False, "schema": _STR,
+                   "description": "With X-SSMP-Token: 16 random bytes, base64url, never reused"},
     "profile": {"name": "profile", "in": "path", "required": True, "schema": _STR,
                 "description": "profile id (default = the main profile)"},
     "item_id": {"name": "item_id", "in": "path", "required": True,
@@ -235,7 +242,7 @@ def _operation(route: Route) -> dict[str, Any]:
         params += [{"$ref": f"#/components/parameters/{n}"} for n in ("Device", "Time", "Nonce", "Signature",
                                                                     "SignaturePq")]
     else:
-        params.append({"$ref": "#/components/parameters/Token"})
+        params += [{"$ref": f"#/components/parameters/{n}"} for n in ("Token", "TokenTime", "TokenNonce")]
     for name in ("profile", "item_id"):
         if "{" + name + "}" in route.path:
             params.append({"$ref": f"#/components/parameters/{name}"})
@@ -249,7 +256,8 @@ def _operation(route: Route) -> dict[str, Any]:
     if route.signed:
         ok["headers"] = _RESPONSE_SIGNATURE
     responses: dict[str, Any] = {"200": ok}
-    statuses = set(route.errors) | ({401} if route.signed else set()) | ({426} if route.path != "/v1/health" else set())
+    # 401: a signed call that is refused, or an unsigned one whose right token is stale or was used before.
+    statuses = set(route.errors) | {401} | ({426} if route.path != "/v1/health" else set())
     for status in sorted(statuses):
         responses[str(status)] = {"description": "Error (see the API errors)", "content": _content("Error")}
     op: dict[str, Any] = {"operationId": route.handler, "summary": route.summary, "parameters": params,

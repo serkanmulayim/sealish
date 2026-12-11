@@ -241,27 +241,71 @@ def test_wrong_passphrase_tokens_are_limited(env, monkeypatch, capsys):
     package = type(adapter).__module__.rsplit(".", 1)[0]
     store, server, crypto = (sys.modules[f"{package}.{m}"] for m in ("store", "server", "crypto"))
     store.save_passphrase("correct horse battery")
-    token = crypto.api_token(store.load_passphrase()[1])
+    psk = store.load_passphrase()[1]
+
+    def wrong(i: int = 0) -> dict[str, str]:
+        """Well-formed token headers with a made-up token."""
+        return {**crypto.token_headers(psk, "GET", "/v1/health", b""), "X-SSMP-Token": f"guess{i}",
+                "X-SSMP-Protocol": "1"}
 
     async def flow():
         """Guess tokens against health, pq-keys and pair."""
         assert await adapter.connect()
         try:
             async with _client(adapter) as http:
-                statuses = [(await http.get("/v1/health", headers={"X-SSMP-Token": f"guess{i}"})).status_code
-                            for i in range(25)]
+                statuses = [(await http.get("/v1/health", headers=wrong(i))).status_code for i in range(25)]
                 assert statuses == [403] * 10 + [429] * 15
-                limited = await http.get("/v1/pq-keys", headers={"X-SSMP-Token": "x", "X-SSMP-Protocol": "1"})
+                limited = await http.get("/v1/pq-keys", headers=wrong())
                 assert limited.status_code == 429 and limited.json()["error"]["code"] == "rate_limited"
-                pair = await http.post("/v1/pair", json={}, headers={"X-SSMP-Token": "x", "X-SSMP-Protocol": "1"})
+                pair = await http.post("/v1/pair", json={}, headers=wrong())
                 assert pair.status_code == 429
                 # No token at all is not a guess: answered as before. The right token passes.
                 none = await http.get("/v1/health")
                 assert none.status_code == 403 and none.json()["error"]["code"] == "passphrase_required"
-                assert (await http.get("/v1/health", headers={"X-SSMP-Token": token})).status_code == 200
+                right = crypto.token_headers(psk, "GET", "/v1/health", b"")
+                assert (await http.get("/v1/health", headers=right)).status_code == 200
                 # After the minute the count starts again.
                 adapter._hub._wrong_tokens.clear()
-                assert (await http.get("/v1/health", headers={"X-SSMP-Token": "x"})).status_code == 403
+                assert (await http.get("/v1/health", headers=wrong())).status_code == 403
+                # A token passes one call. The same headers again: its nonce was used.
+                again = await http.get("/v1/health", headers=right)
+                assert again.status_code == 401 and again.json()["error"]["code"] == "replayed"
+                assert "X-SSMP-Signature" not in again.headers
+                # The same token on another call, or with another time or nonce, is a wrong token.
+                moved = await http.get("/v1/pq-keys", headers={**right, "X-SSMP-Protocol": "1"})
+                assert moved.status_code == 403 and "kem" not in moved.json()
+                for name, value in (("X-SSMP-Time", str(int(right["X-SSMP-Time"]) + 1)), ("X-SSMP-Nonce", "B" * 22)):
+                    assert (await http.get("/v1/health", headers={**right, name: value})).status_code == 403
+                # Without a time or a nonce, or with a malformed one, the token cannot be right.
+                for name, value in (("X-SSMP-Time", ""), ("X-SSMP-Nonce", ""), ("X-SSMP-Nonce", "short"),
+                                    ("X-SSMP-Time", "soon")):
+                    assert (await http.get("/v1/health", headers={**right, name: value})).status_code == 403
+                adapter._hub._wrong_tokens.clear()
+
+                def at(timestamp: int, nonce: str, path: str = "/v1/health", body: bytes = b"") -> dict[str, str]:
+                    """The right token headers for a given time and nonce."""
+                    method = "POST" if body else "GET"
+                    return {"X-SSMP-Time": str(timestamp), "X-SSMP-Nonce": nonce, "X-SSMP-Protocol": "1",
+                            "X-SSMP-Token": crypto.request_token(psk, method, path, str(timestamp), nonce, body)}
+
+                # A right token with a time outside the window: refused, and the answer tells Sealish's time.
+                now = int(time.time())
+                for moved_time in (now - 400, now + 400):
+                    stale = await http.get("/v1/health", headers=at(moved_time, "C" * 22))
+                    assert stale.status_code == 401 and stale.json()["error"]["code"] == "bad_time"
+                    assert abs(stale.json()["server_time"] - now) < 5
+                # A stale call did not use its nonce up; a wrong token does not either.
+                assert (await http.get("/v1/health", headers={**at(now, "D" * 22), "X-SSMP-Token": "x"})).status_code == 403
+                assert (await http.get("/v1/health", headers=at(now, "C" * 22))).status_code == 200
+                assert (await http.get("/v1/health", headers=at(now, "D" * 22))).status_code == 200
+                # A pairing request whose body was changed on the path no longer matches its token.
+                sent = b'{"epk": "a", "box": "b"}'
+                headers = {**at(now, "E" * 22, "/v1/pair", sent), "Content-Type": "application/json"}
+                changed = await http.post("/v1/pair", content=b'{"epk": "a", "box": "c"}', headers=headers)
+                assert changed.status_code == 403 and changed.json()["error"]["code"] == "passphrase_required"
+                # With the body it was made for, the token passes and the pairing itself is looked at.
+                same = await http.post("/v1/pair", content=sent, headers=headers)
+                assert same.status_code == 403 and same.json()["error"]["code"] == "bad_passphrase"
         finally:
             await adapter.disconnect()
 
@@ -551,12 +595,17 @@ def test_pairing_passphrase(env, monkeypatch, capsys):
                 c = app.c
                 parsed = app.parse(text)
                 assert parsed["f"] == c.QR_PASSPHRASE | c.QR_POST_QUANTUM and parsed["s"] == salt
-                token = c.api_token(c.passphrase_key(secret, salt))
+                psk = c.passphrase_key(secret, salt)
+
+                def token() -> dict[str, str]:
+                    """The right token headers for one health call."""
+                    return c.token_headers(psk, "GET", "/v1/health", b"")
+
                 # Strangers: health and pair answer only with the token, before anything is counted.
                 P = {"X-SSMP-Protocol": "1"}
                 assert (await raw.get("/v1/health")).status_code == 403
-                assert (await raw.get("/v1/health", headers={"X-SSMP-Token": "x" * 43})).status_code == 403
-                assert (await raw.get("/v1/health", headers={"X-SSMP-Token": token})).status_code == 200
+                assert (await raw.get("/v1/health", headers={**token(), "X-SSMP-Token": "x" * 64})).status_code == 403
+                assert (await raw.get("/v1/health", headers=token())).status_code == 200
                 for i in range(15):  # more than the pairing limit and the code's 5 tries: none of them counts
                     r = await app.pair(text)  # no passphrase: no token
                     assert r.status_code == 403 and r.json()["error"]["code"] == "passphrase_required"
@@ -575,7 +624,7 @@ def test_pairing_passphrase(env, monkeypatch, capsys):
                 # The right token with a box not made with the passphrase key: counted, and 5 of them burn a code.
                 fresh = _pair_code(manager, capsys)
                 guesser = App(httpx.AsyncClient(base_url=base, timeout=10, verify=False), c)
-                guesser.http.headers["X-SSMP-Token"] = token
+                guesser.token_psk = psk
                 for _ in range(5):
                     r = await guesser.pair(fresh)
                     assert r.status_code == 403 and r.json()["error"]["code"] == "bad_passphrase"
@@ -587,7 +636,7 @@ def test_pairing_passphrase(env, monkeypatch, capsys):
                 assert (await http.get("/v1/profiles")).status_code == 200
                 assert (await http.get("/v1/health")).status_code == 200
                 adapter._hub._wrong_tokens.clear()  # as after a minute without wrong tokens
-                assert (await raw.get("/v1/health", headers={"X-SSMP-Token": token})).status_code == 403  # old token
+                assert (await raw.get("/v1/health", headers=token())).status_code == 403  # the old passphrase
                 # Removed: health is open again, the QR has no flag and the QR alone pairs.
                 _cli(manager, sealish_cmd="passphrase", remove=True)
                 assert (await raw.get("/v1/health")).status_code == 200
