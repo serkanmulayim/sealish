@@ -177,8 +177,9 @@ does not have it calls `GET /v1/keys` before it seals anything, and a message se
 ## 6. Errors and limits
 
 Errors: HTTP status plus `{"error": {"code", "message"}}`; `unauthorized` for a revoked device adds
-`error.device`, its id ([refusals](encryption-and-pairing-protocol.md#refusals)). Codes: `unauthorized` / `bad_signature` / `bad_time` /
-`replayed` / `pq_signature_required` / `mac_required` / `bad_mac` (401), `pq_expected` / `pq_unavailable` (403, pairing in the wrong
+`error.device`, its id, and `passphrase_changed` adds `salt` next to `error`
+([a passphrase change](encryption-and-pairing-protocol.md#a-passphrase-change)) ([refusals](encryption-and-pairing-protocol.md#refusals)). Codes: `unauthorized` / `bad_signature` / `bad_time` /
+`replayed` / `pq_signature_required` / `mac_required` / `bad_mac` / `passphrase_changed` (401), `pq_expected` / `pq_unavailable` (403, pairing in the wrong
 [mode](encryption-and-pairing-protocol.md#steps-in-post-quantum-mode)), `pq_required` (403, pairing with P-256 only while [ECC-only phones](setup.md#ecc-only-phones) are refused, which is the default; apps show its `message`), `bad_code` / `bad_passphrase` / `passphrase_required` / `not_allowed` (403), `unknown_profile` / `not_found` (404), `card_closed` /
 `exists` / `last_profile` / `old_key` (409), `deleted` (410), `too_big` (413), `app_outdated` / `server_outdated` / `bad_protocol` (426),
 `rate_limited` (429); 400: `bad_pairing`, `bad_enc`, `bad_type`, `bad_value`, `bad_id`, `bad_text`, `bad_title`, `bad_name`,
@@ -193,6 +194,7 @@ Errors: HTTP status plus `{"error": {"code", "message"}}`; `unauthorized` for a 
 | Long-poll wait | 600 s |
 | Pairing attempts | 10 per minute per server; a code dies after 5 wrong guesses |
 | Wrong passphrase tokens | 10 per minute per server; more get 429 (the right token is never limited) |
+| Wrong MACs | 10 per minute per device; more get 429 (the right MAC is never limited) |
 | Pairing code | 8 characters from 30 (≈ 39 bits), 5 minutes, single use; a new code ends the earlier ones |
 | Signed request time | within 5 minutes of Sealish's clock |
 

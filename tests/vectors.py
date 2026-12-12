@@ -42,7 +42,7 @@ def _reuse(previous: dict, name: str, valid, make):
 
 
 def build_pq(c, previous: dict, es: bytes, ee: bytes, app_epk: str, server_epk: str, agree_key, sign_key,
-             server_static, wrap_eph, psk: bytes, salt: bytes) -> dict:
+             server_static, wrap_eph, psk: bytes, salt: bytes, changed: tuple[bytes, bytes]) -> dict:
     """The post-quantum vectors: fixed seeds for every ML-KEM-1024 and ML-DSA-87 key; the P-256 values are the ones
     of the "pairing" vectors. ``previous``: this section of the current vectors.json (see [_reuse])."""
     server_kem, server_dsa = c.mlkem_private(_hex(1, 64)), c.mldsa_private(_hex(2, 32))
@@ -65,7 +65,11 @@ def build_pq(c, previous: dict, es: bytes, ee: bytes, app_epk: str, server_epk: 
     kem_ct, ps = ciphertext("kem_ct", server_kem)
     server_kem_ct, pe = ciphertext("server_kem_ct", app_kem)
     req_key, resp_key = c.pq_pair_req_key(es, ps), c.pq_pair_resp_key(es, ee, ps, pe)
-    request_key = c.pq_request_key(es, ee, ps, pe)  # the key of the MAC of every signed call and answer
+    # The device secret stays for as long as the device is paired; the request key (the key of the MAC of every
+    # signed call and answer) is made from it, the current passphrase key and the device's id.
+    secret, secret_psk = c.pq_device_secret(es, ee, ps, pe), c.pq_device_secret(es, ee, ps, pe, psk)
+    request_key = c.request_key(secret, b"", "dev-1", True)
+    new_salt, new_psk = changed
     req_aad = c.pq_pair_req_aad(app_epk, kem_ct, kem_epk)
     caps = list(c.PQ_CAPS)
     resp_aad = c.pq_pair_resp_aad(app_epk, server_epk, kem_ct, kem_epk, server_kem_ct, caps)
@@ -102,7 +106,14 @@ def build_pq(c, previous: dict, es: bytes, ee: bytes, app_epk: str, server_epk: 
         "req_aad": req_aad, "resp_aad": resp_aad, "req_key": req_key.hex(), "resp_key": resp_key.hex(),
         "req_key_passphrase": c.pq_pair_req_key(es, ps, psk).hex(),
         "resp_key_passphrase": c.pq_pair_resp_key(es, ee, ps, pe, psk).hex(),
-        "request_key": request_key.hex(), "request_key_passphrase": c.pq_request_key(es, ee, ps, pe, psk).hex(),
+        "device_secret": secret.hex(), "device_secret_passphrase": secret_psk.hex(),
+        "request_key": request_key.hex(),
+        "request_key_passphrase": c.request_key(secret_psk, psk, "dev-1", True).hex(),
+        # After a passphrase change: the same device secret, the new passphrase key; the new salt travels sealed.
+        "changed": {
+            "request_key": c.request_key(secret_psk, new_psk, "dev-1", True).hex(),
+            "salt_key": c.pq_hkdf(secret_psk, "salt").hex(), "salt_aad": c.salt_aad("dev-1", True),
+            "salt_box": c.b64e(c.seal_salt(secret_psk, "dev-1", new_salt, True, _hex(160, 12)))},
         "request": req, "response": resp,
         "req_box": c.b64e(c.seal(req_key, req.encode(), req_aad, _hex(130, 12))),
         "resp_box": c.b64e(c.seal(resp_key, resp.encode(), resp_aad, _hex(140, 12))),
@@ -367,7 +378,8 @@ def build(c, previous: dict | None = None) -> dict:
         "agree_private": "4444", "sign_private": "5555", "kek_ephemeral_private": "6666",
         "app_epk": app_epk, "server_static_public": c.b64e(c.public_bytes(server_static)), "server_epk": server_epk,
         "es": es.hex(), "ee": ee.hex(), "req_key": c.pair_req_key(es).hex(), "resp_key": resp_key.hex(),
-        "request_key": c.request_key(es, ee).hex(),
+        "device_secret": c.device_secret(es, ee).hex(),
+        "request_key": c.request_key(c.device_secret(es, ee), b"", "dev-1").hex(),
         "request": req, "response": resp,
         "req_box": c.b64e(c.seal(c.pair_req_key(es), req.encode(), c.pair_req_aad(app_epk), _hex(130, 12))),
         "resp_box": c.b64e(c.seal(resp_key, resp.encode(), c.pair_resp_aad(app_epk, server_epk), _hex(140, 12))),
@@ -381,6 +393,10 @@ def build(c, previous: dict | None = None) -> dict:
     # mixed into both pairing keys; the QR carries the passphrase flag and the salt.
     phrase, salt = "  Çok gizli parola ﬁ 7 ", _hex(220, 16)
     psk = c.passphrase_key(phrase, salt)
+    # The passphrase after a change: a new salt and a new key; the device secret of the pairing stays.
+    new_phrase, new_salt = "yeni parola 9", _hex(230, 16)
+    new_psk = c.passphrase_key(new_phrase, new_salt)
+    secret_psk = c.device_secret(es, ee, psk)
     token_nonce = c.b64e(_hex(210, 16))
     v["passphrase"] = {
         "passphrase": phrase, "normalized": "Çok gizli parola fi 7", "salt": salt.hex(),
@@ -391,7 +407,13 @@ def build(c, previous: dict | None = None) -> dict:
             "string": c.open_string("GET", "/v1/pq-keys", "1000", token_nonce, b""),
             "token": c.request_token(psk, "GET", "/v1/pq-keys", "1000", token_nonce, b"")},
         "req_key": c.pair_req_key(es, psk).hex(), "resp_key": c.pair_resp_key(es, ee, psk).hex(),
-        "request_key": c.request_key(es, ee, psk).hex(),
+        "device_secret": secret_psk.hex(), "request_key": c.request_key(secret_psk, psk, "dev-1").hex(),
+        # After a passphrase change: the same device secret, the new passphrase key; the new salt travels sealed.
+        "changed": {
+            "passphrase": new_phrase, "salt": new_salt.hex(), "key": new_psk.hex(),
+            "request_key": c.request_key(secret_psk, new_psk, "dev-1").hex(),
+            "salt_key": c.hkdf(secret_psk, "salt").hex(), "salt_aad": c.salt_aad("dev-1"),
+            "salt_box": c.b64e(c.seal_salt(secret_psk, "dev-1", new_salt, False, _hex(160, 12)))},
         "req_box": c.b64e(c.seal(c.pair_req_key(es, psk), req.encode(), c.pair_req_aad(app_epk), _hex(130, 12))),
         "resp_box": c.b64e(c.seal(c.pair_resp_key(es, ee, psk), resp.encode(), c.pair_resp_aad(app_epk, server_epk),
                                   _hex(140, 12))),
@@ -414,14 +436,15 @@ def build(c, previous: dict | None = None) -> dict:
     req_body, resp_body = b'{"value":"yes"}', b'{"message":{"id":"msg-00000001"}}'
     req_text = c.request_string("POST", path, stamp, nonce, req_body)
     resp_text = c.response_string(nonce, 200, resp_body)
+    request_key = bytes.fromhex(v["pairing"]["request_key"])
     v["signing"] = {
         "sign_public": c.b64e(c.public_bytes(sign_key)), "server_public": c.b64e(c.public_bytes(server_static)),
         "method": "POST", "path": path, "time": stamp, "nonce": nonce, "body": req_body.decode(),
         "body_hash": c.body_hash(req_body), "request_string": req_text,
         "request_signature": c.ecdsa_sign(sign_key, req_text),
-        "request_mac": c.mac(c.request_key(es, ee), req_text), "status": 200, "response_body": resp_body.decode(),
+        "request_mac": c.mac(request_key, req_text), "status": 200, "response_body": resp_body.decode(),
         "response_string": resp_text, "response_signature": c.ecdsa_sign(server_static, resp_text),
-        "response_mac": c.mac(c.request_key(es, ee), resp_text),
+        "response_mac": c.mac(request_key, resp_text),
     }
     # What must be refused, and files at the chunk boundaries.
     v["refused"] = build_refused(c, v)
@@ -431,7 +454,7 @@ def build(c, previous: dict | None = None) -> dict:
         old = dict((previous or {}).get("post_quantum") or {})
         old.update(old.pop("signing", None) or {})  # _reuse looks names up in one flat dict
         v["post_quantum"] = build_pq(c, old, es, ee, app_epk, server_epk, agree_key, sign_key, server_static,
-                                     wrap_eph, psk, salt)
+                                     wrap_eph, psk, salt, (new_salt, new_psk))
     elif previous and "post_quantum" in previous:
         v["post_quantum"] = previous["post_quantum"]
     return v
@@ -458,6 +481,20 @@ def check(c, vectors: dict) -> None:
     assert not c.mac_ok(b"\x01" * 32, s["request_string"], s["request_mac"], False)
     check_refused(c, vectors)
     pp = vectors["passphrase"]
+    # A passphrase change: the sealed salt opens with the device secret and this device's id only, and the request
+    # key is another one while the device secret stays.
+    secret, ch = bytes.fromhex(pp["device_secret"]), pp["changed"]
+    assert c.open_salt(secret, "dev-1", c.b64d(ch["salt_box"])).hex() == ch["salt"]
+    assert c.passphrase_key(ch["passphrase"], bytes.fromhex(ch["salt"])).hex() == ch["key"]
+    assert c.request_key(secret, bytes.fromhex(ch["key"]), "dev-1").hex() == ch["request_key"] != pp["request_key"]
+    assert c.request_key(secret, bytes.fromhex(pp["key"]), "dev-2").hex() != pp["request_key"]  # the id is in it
+    for other in ((secret, "dev-2", False), (bytes(32), "dev-1", False), (secret, "dev-1", True)):
+        try:
+            c.open_salt(other[0], other[1], c.b64d(ch["salt_box"]), other[2])
+            raise AssertionError("a salt box opened with another secret, id or mode")
+        except c.CryptoError:
+            pass
+    assert c.passphrase_mark(bytes.fromhex(ch["salt"])) != c.passphrase_mark(bytes.fromhex(pp["salt"]))
     assert unicodedata.normalize("NFKC", pp["passphrase"]).strip() == pp["normalized"]
     assert c.parse_pairing(pp["pairing_text"])["s"].hex() == pp["salt"]
     assert c.parse_pairing(pp["pairing_text"])["f"] == c.QR_PASSPHRASE
@@ -486,6 +523,10 @@ def check(c, vectors: dict) -> None:
         assert c.mac_ok(pq_key, qs["response_string"], qs["response_mac"], True)
         assert not c.mac_ok(pq_key, qs["request_string"], qs["request_mac"], False)  # HMAC-SHA384, not SHA-256
         assert q["request_key_passphrase"] != q["request_key"]
+        pq_secret, qc = bytes.fromhex(q["device_secret_passphrase"]), q["changed"]
+        assert c.open_salt(pq_secret, "dev-1", c.b64d(qc["salt_box"]), True).hex() == ch["salt"]
+        assert c.request_key(pq_secret, bytes.fromhex(ch["key"]), "dev-1", True).hex() == qc["request_key"]
+        assert qc["request_key"] not in (q["request_key_passphrase"], ch["request_key"])
 
 
 if __name__ == "__main__":

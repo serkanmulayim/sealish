@@ -751,7 +751,7 @@ def interactive_setup_all() -> None:
         answer = _prompt("A passphrase is set. Keep, change or remove it? (k/c/r)", "k").lower()
         if answer.startswith("c"):
             save_passphrase(ask_passphrase())
-            print("  ✓ Passphrase changed (phones already paired are not affected).")
+            print("  ✓ Passphrase changed. Phones already paired ask for it at their next call.")
         elif answer.startswith("r"):
             save_passphrase(None)
             print("  ✓ Passphrase removed.")
@@ -908,11 +908,11 @@ def handle(args: argparse.Namespace) -> None:
     if args.sealish_cmd == "passphrase":
         if getattr(args, "remove", False):
             save_passphrase(None)
-            print("Pairing passphrase removed: phones pair with the QR alone.")
+            print("Pairing passphrase removed: phones pair with the QR alone, and paired phones go on without one.")
             return
         print(PASSPHRASE_HELP)
         save_passphrase(ask_passphrase())
-        print("Pairing passphrase set. Phones already paired are not affected.")
+        print("Pairing passphrase set. Phones already paired ask for it at their next call.")
         return
     store = devices_store()  # devices, codes and keys are shared by all profiles of this Hermes
     try:

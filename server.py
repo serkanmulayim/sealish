@@ -67,6 +67,9 @@ PAIR_LIMIT = (10, 60.0)  # at most 10 pairing attempts per 60 s, from anywhere
 # At most 10 wrong passphrase tokens per 60 s, from anywhere; more are answered 429 without being compared. Each
 # wrong token is one guess of the passphrase; the right token is never counted or limited.
 TOKEN_LIMIT = (10, 60.0)
+# At most 10 wrong MACs of one device per 60 s. A device that is behind a passphrase change holds the salt, so each
+# wrong MAC of it can be one guess of the passphrase; the right MAC is never counted or limited.
+MAC_LIMIT = (10, 60.0)
 # Client-chosen message, conversation and file ids. Checked with fullmatch: "$" with match() would also accept
 # an id that ends in a line break.
 ID_RE = re.compile(r"[A-Za-z0-9_-]{8,64}")
@@ -358,6 +361,7 @@ class Hub:
         self.profiles: dict[str, ProfileApi] = {}  # profile id → its API (profiles currently served)
         self._pair_attempts: deque[float] = deque()  # times of recent pairing attempts
         self._wrong_tokens: deque[float] = deque()  # times of recent wrong passphrase tokens
+        self._wrong_macs: dict[str, deque[float]] = {}  # device id → times of its recent wrong MACs
         self._runner: Optional[web.AppRunner] = None  # running server
         self.host, self.requested_port = "", 0  # where it listens
         self.tls_problem: Optional[str] = None  # last HTTPS self-check: None = passed (or not run yet)
@@ -526,6 +530,31 @@ class Hub:
             return _error(401, "replayed", "This request was already received.")
         return None
 
+    def _wrong_mac(self, device: dict[str, Any], salt: bytes, mark: str) -> web.Response:
+        """The refusal of a call whose MAC is wrong. A device that has not proved the current passphrase gets its
+        salt, sealed for that device, so that it can ask for the new passphrase (an empty salt: there is none).
+        A device that is up to date never gets the salt: with the device secret and the request key, which a
+        stolen phone holds, the salt would allow testing guesses of the passphrase without Sealish."""
+        # Only wrong MACs are counted, so the right one always passes. The limit keeps a device that holds the
+        # salt from testing guesses of the passphrase through Sealish. Devices without a recent wrong MAC are
+        # dropped, so the table holds only the ones being tried (and only paired devices get here).
+        now = time.monotonic()
+        for device_id in [d for d, times in self._wrong_macs.items() if now - times[-1] > MAC_LIMIT[1]]:
+            del self._wrong_macs[device_id]
+        times = self._wrong_macs.setdefault(device["id"], deque())
+        while times and now - times[0] > MAC_LIMIT[1]:
+            times.popleft()
+        if len(times) >= MAC_LIMIT[0]:
+            return _error(429, "rate_limited", "Too many wrong MACs from this device; wait a minute.")
+        times.append(now)
+        if device["proved"] == mark:
+            return _error(401, "bad_mac", "The request's MAC does not match.")
+        if device["revoked"]:  # a revoked device learns nothing about a later passphrase
+            return _error(401, "unauthorized", "Unknown device; pair it again.")
+        sealed = crypto.seal_salt(device["device_secret"], device["id"], salt, device["pq"])
+        return web.json_response({"error": {"code": "passphrase_changed", "message": "The pairing passphrase was "
+                                            "changed; enter the new one."}, "salt": crypto.b64e(sealed)}, status=401)
+
     def _too_many_wrong_tokens(self) -> bool:
         """Count one wrong passphrase token; True when more than ``TOKEN_LIMIT`` came within its time. A request
         without a token is not a guess and is not counted."""
@@ -571,13 +600,19 @@ class Hub:
                                               "mode: every call needs its ML-DSA signature too."), False
         if not mac:
             return device, outdated or _error(401, "mac_required", "Every call needs its MAC."), False
-        if device["request_key"] is None:  # paired before request keys: it pairs again
+        if device["device_secret"] is None:  # paired before device secrets: it pairs again
             return device, outdated or _error(401, "unauthorized", "Unknown device; pair it again."), False
+        # The request key is made for each call from the device secret, the current passphrase key (empty without
+        # a passphrase) and the device's id, so a passphrase change replaces it at once and is one write.
+        salt, psk = load_passphrase() or (b"", b"")
+        mark = crypto.passphrase_mark(salt)
+        device["request_key"] = crypto.request_key(device["device_secret"], psk, device["id"], device["pq"])
         text = (crypto.pq_request_string if device["pq"] else crypto.request_string)(
             request.method, request.raw_path, timestamp, nonce, body)
         # The MAC first: it costs the least, and it is the check that no broken public-key algorithm passes.
         if not crypto.mac_ok(device["request_key"], text, mac, device["pq"]):
-            return device, outdated or _error(401, "bad_mac", "The request's MAC does not match."), False
+            refusal = self._wrong_mac(device, salt, mark)
+            return device, outdated or refusal, False
         if device["pq"]:
             # No downgrade: a post-quantum device is accepted only with both signatures over the ssmp/v2 string.
             pq_signature = h.get(PQ_SIGNATURE_HEADER, "")
@@ -587,6 +622,9 @@ class Hub:
         elif not crypto.ecdsa_ok(device["sign_public"], text, signature):
             return device, outdated or _error(401, "bad_signature", "The request signature does not match."), False
         # From here on the caller holds this device's keys: every refusal below is signed and carries the MAC.
+        # The call also proved the current passphrase: the device is up to date.
+        if device["proved"] != mark:
+            self.devices.set_proved(device["id"], mark)
         if outdated:
             return device, outdated, True
         if device["revoked"]:
@@ -712,12 +750,14 @@ class Hub:
             answer["pq"] = {"ct": crypto.b64e(server_kem_ct)}
             resp_key = crypto.pq_pair_resp_key(es, ee, ps, pe, psk)
             resp_aad = crypto.pq_pair_resp_aad(app_epk, server_epk, kem_ct, kem_epk, answer["pq"]["ct"], caps)
-            request_key = crypto.pq_request_key(es, ee, ps, pe, psk)
+            device_secret = crypto.pq_device_secret(es, ee, ps, pe, psk)
         else:
             resp_key, resp_aad = crypto.pair_resp_key(es, ee, psk), crypto.pair_resp_aad(app_epk, server_epk)
-            request_key = crypto.request_key(es, ee, psk)
-        # Both sides derive the request key; it is never sent. Every later call of this device needs its MAC.
-        self.devices.set_request_key(device_id, request_key)
+            device_secret = crypto.device_secret(es, ee, psk)
+        # Both sides derive the device secret; it is never sent. Every later call of this device needs the MAC
+        # under the request key made from it. The device paired with the current passphrase: it is up to date.
+        self.devices.set_device_secret(device_id, device_secret)
+        self.devices.set_proved(device_id, crypto.passphrase_mark(passphrase[0] if passphrase else b""))
         payload = {"device_id": device_id, **self._wrapped_keys(device_id, agree_public, kem_public)}
         answer["box"] = crypto.b64e(crypto.seal(resp_key, json.dumps(payload).encode(), resp_aad))
         logger.info("sealish: paired device %s (%s, %s)", device_id[:8], clean_name(device_name, 40),

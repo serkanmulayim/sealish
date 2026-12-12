@@ -37,10 +37,12 @@ class Signer(httpx.Auth):
         request.headers["X-SSMP-Signature"] = c.ecdsa_sign(self.app.sign_key, text)
         if pq and self.app.send_pq_signature:
             request.headers["X-SSMP-Signature-PQ"] = c.mldsa_sign(self.app.dsa_key, text)
-        mac = c.pq_mac if pq else c.mac  # the MAC under the request key from pairing, over the same string
+        mac = c.pq_mac if pq else c.mac  # the MAC under the request key, over the same string
         if self.app.send_mac:
             request.headers["X-SSMP-Mac"] = mac(self.app.request_key, text)
         response = yield request
+        if not self.app.verify_answers or self.app.passphrase_changed(response):
+            return  # a passphrase_changed refusal is unsigned, but its salt opens with the device secret
         answer = (c.pq_response_string if pq else c.response_string)(nonce, response.status_code, response.content)
         if not c.ecdsa_ok(self.app.server_key, answer, response.headers.get("X-SSMP-Signature", "")):
             raise c.CryptoError(f"unsigned or changed answer (HTTP {response.status_code})")
@@ -59,8 +61,10 @@ class App:
         self.pq = False  # paired in post-quantum mode
         self.send_pq_signature = True  # tests turn it off to send only the ECDSA signature
         self.send_mac = True  # tests turn it off to send a call without its MAC
+        self.verify_answers = True  # tests turn it off to read a refusal that Sealish did not sign
         self.token_psk = b""  # tests: a passphrase key used for the token only, not for the pairing boxes
-        self.request_key = b""  # from pairing: the key of the MAC of every call and of every answer
+        self.device_secret = b""  # from pairing: it never changes
+        self.request_key = b""  # from the device secret and the passphrase key: the key of the MAC of every call
         self.kem_key: Any = None  # post-quantum: the device's ML-KEM-1024 key (KEKs are also locked to it)
         self.dsa_key: Any = None  # post-quantum: the device's ML-DSA-87 key (also signs every call)
         self.server_dsa = b""  # post-quantum: Sealish's ML-DSA-87 public key, checked against the QR fingerprint
@@ -149,17 +153,46 @@ class App:
             pe = self.c.mlkem_decapsulate(kem_eph, self.c.b64d(resp["pq"]["ct"]))
             resp_key = self.c.pq_pair_resp_key(es, ee, ps, pe, psk)
             resp_aad = self.c.pq_pair_resp_aad(epk, resp["epk"], kem_ct, kem_epk, resp["pq"]["ct"], list(self.caps))
-            request_key = self.c.pq_request_key(es, ee, ps, pe, psk)
+            device_secret = self.c.pq_device_secret(es, ee, ps, pe, psk)
         else:
             resp_key, resp_aad = self.c.pair_resp_key(es, ee, psk), self.c.pair_resp_aad(epk, resp["epk"])
-            request_key = self.c.request_key(es, ee, psk)
+            device_secret = self.c.device_secret(es, ee, psk)
         self.paired = json.loads(self.c.unseal(resp_key, self.c.b64d(resp["box"]), resp_aad))
         self.device_id = self.paired["device_id"]
-        self.request_key = request_key
         self.pq, self.server_dsa = pq, (server_dsa if pq else b"")
+        self.device_secret = device_secret
+        self.rekey(psk)
         self.http.auth = Signer(self)
         self._take_keys(self.paired)
         return r
+
+    def rekey(self, psk: bytes) -> None:
+        """Make the request key from the device secret and a passphrase key (empty: no passphrase): at pairing, and
+        after the passphrase was changed. The salt and the passphrase key are not kept."""
+        self.request_key = self.c.request_key(self.device_secret, psk, self.device_id, self.pq)
+
+    def passphrase_changed(self, refusal: Any) -> bool:
+        """True when an answer is a ``passphrase_changed`` refusal whose salt Sealish sealed for this device. It is
+        not signed (this app's MAC was wrong), so the box under the device secret is what shows it is Sealish's."""
+        try:
+            self.open_salt(refusal)
+            return True
+        except (self.c.CryptoError, ValueError, KeyError, TypeError, AttributeError):
+            return False
+
+    def new_passphrase(self, refusal: Any, passphrase: str) -> None:
+        """Follow a ``passphrase_changed`` refusal with the passphrase the user typed: the request key is made
+        again from the salt in the refusal. An empty salt means Sealish has no passphrase: nothing is asked."""
+        salt = self.open_salt(refusal)
+        self.rekey(self.c.passphrase_key(passphrase, salt) if salt else b"")
+
+    def open_salt(self, refusal: Any) -> bytes:
+        """The salt of a ``passphrase_changed`` refusal (an httpx response), which Sealish sealed for this device;
+        CryptoError when it is another refusal or the box does not open."""
+        data = refusal.json()
+        if refusal.status_code != 401 or data.get("error", {}).get("code") != "passphrase_changed":
+            raise self.c.CryptoError(f"not a passphrase_changed refusal (HTTP {refusal.status_code})")
+        return self.c.open_salt(self.device_secret, self.device_id, self.c.b64d(data["salt"]), self.pq)
 
     def _take_keys(self, data: dict[str, Any]) -> None:
         """Unlock the KEKs of a pairing or /v1/keys answer with the key-agreement key (post-quantum: with both

@@ -553,7 +553,7 @@ def test_pairing_is_rate_limited_and_codes_burn(env, monkeypatch, capsys):
 
 def test_pairing_passphrase(env, monkeypatch, capsys):
     """With a passphrase, the QR carries only its salt; health and pair answer only with the token derived from it
-    (paired apps sign health instead); pairing needs the passphrase key; paired phones are not affected by a change;
+    (paired apps sign health instead); pairing needs the passphrase key; a paired phone goes on after a change with the new passphrase;
     and setup can keep, change or remove it."""
     registry, manager, _ = env
     adapter = _adapter(registry, monkeypatch, [])
@@ -630,9 +630,15 @@ def test_pairing_passphrase(env, monkeypatch, capsys):
                     assert r.status_code == 403 and r.json()["error"]["code"] == "bad_passphrase"
                 assert (await guesser.pair(fresh, passphrase=secret)).status_code == 403  # burned
                 await guesser.http.aclose()
-                # A new passphrase does not affect a paired phone (its signed calls, health included).
+                # A new passphrase replaces a paired phone's request key: its next call is refused with the new
+                # salt, and with the new passphrase it goes on, without pairing again.
                 typed("a brand new passphrase", "a brand new passphrase")
                 _cli(manager, sealish_cmd="passphrase", remove=False)
+                assert "ask for it at their next call" in capsys.readouterr().out
+                changed = await http.get("/v1/profiles")
+                assert changed.status_code == 401 and changed.json()["error"]["code"] == "passphrase_changed"
+                assert app.open_salt(changed) == store.load_passphrase()[0] != salt
+                app.new_passphrase(changed, "a brand new passphrase")
                 assert (await http.get("/v1/profiles")).status_code == 200
                 assert (await http.get("/v1/health")).status_code == 200
                 adapter._hub._wrong_tokens.clear()  # as after a minute without wrong tokens
@@ -668,6 +674,163 @@ def test_pairing_passphrase(env, monkeypatch, capsys):
         if answer == "c":
             assert after != before
     assert "Pairing passphrase (optional)" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("post_quantum", [False, True])
+def test_a_passphrase_change_replaces_every_request_key(env, monkeypatch, capsys, post_quantum):
+    """After a passphrase change a paired phone's call is refused with the new salt, sealed for that device alone;
+    with the new passphrase it goes on with the same pairing, also after several changes it missed, a removal and
+    a passphrase set later. A wrong or an earlier passphrase is refused the same way, and a device that is up to
+    date or revoked never gets the salt."""
+    registry, manager, _ = env
+    adapter = _adapter(registry, monkeypatch, [])
+    crypto = _crypto(adapter)
+    if post_quantum and not crypto.pq_available():
+        pytest.skip("this Python has no ML-KEM or ML-DSA")
+    store = sys.modules[type(adapter).__module__.rsplit(".", 1)[0] + ".store"]
+    caps = list(crypto.PQ_CAPS) if post_quantum else None
+    store.save_passphrase("first passphrase 1")
+
+    async def refused(app, code: str, salt: bool) -> httpx.Response:
+        """One call of an app that must be refused with this code, unsigned, with or without a salt."""
+        app.verify_answers = False
+        try:
+            r = await app.http.get("/v1/profiles")
+        finally:
+            app.verify_answers = True
+        assert r.status_code == 401 and r.json()["error"]["code"] == code, r.text
+        assert ("salt" in r.json()) == salt
+        assert not any(name in r.headers for name in ("X-SSMP-Signature", "X-SSMP-Signature-PQ", "X-SSMP-Mac"))
+        return r
+
+    async def flow():
+        assert await adapter.connect()
+        try:
+            async with _client(adapter) as h1, _client(adapter) as h2:
+                app, other = App(h1, crypto, caps=caps), App(h2, crypto, caps=caps)
+                for one in (app, other):
+                    r = await one.pair(_pair_code(manager, capsys), "phone", passphrase="first passphrase 1")
+                    assert r.status_code == 200 and one.pq == post_quantum
+                    assert (await one.http.get("/v1/profiles")).status_code == 200
+                conv = uuid.uuid4().hex
+                assert (await app.send("default", conv, "before the change")).status_code == 200
+                device_id, secret, keks, first_key = app.device_id, app.device_secret, dict(app.keks), app.request_key
+                assert app.request_key != other.request_key  # one request key per device
+                devices = adapter._hub.devices
+                first_mark = crypto.passphrase_mark(store.load_passphrase()[0])
+                assert devices.device(device_id)["proved"] == first_mark
+
+                # 1. The change: the old request key is refused, and the refusal carries the new salt.
+                store.save_passphrase("second passphrase 2")
+                r = await refused(app, "passphrase_changed", True)
+                assert app.open_salt(r) == store.load_passphrase()[0]
+                assert store.load_passphrase()[0] not in crypto.b64d(r.json()["salt"])  # sealed, not readable
+                with pytest.raises(crypto.CryptoError):  # for this device alone: another device's secret fails
+                    crypto.open_salt(other.device_secret, other.device_id, crypto.b64d(r.json()["salt"]), post_quantum)
+                with pytest.raises(crypto.CryptoError):  # and it is bound to the device's id
+                    crypto.open_salt(app.device_secret, other.device_id, crypto.b64d(r.json()["salt"]), post_quantum)
+                assert devices.device(device_id)["proved"] == first_mark  # a refused call proves nothing
+                # 2. A wrong passphrase, and the earlier one: the same refusal again.
+                for guess in ("not the passphrase", "first passphrase 1"):
+                    app.new_passphrase(r, guess)
+                    r = await refused(app, "passphrase_changed", True)
+                # 3. A second change that the phone also missed: one step with the newest passphrase is enough.
+                store.save_passphrase("third passphrase 3")
+                app.new_passphrase(r, "second passphrase 2")
+                r = await refused(app, "passphrase_changed", True)
+                app.new_passphrase(r, "third passphrase 3")
+                assert (await app.http.get("/v1/profiles")).status_code == 200  # signed, with this device's MAC
+                assert app.request_key != first_key
+                assert devices.device(device_id)["proved"] == crypto.passphrase_mark(store.load_passphrase()[0])
+                # The pairing is the same one: its id, its device secret and its KEKs; old messages are read.
+                assert (app.device_id, app.device_secret, app.keks) == (device_id, secret, keks)
+                assert devices.device(device_id)["device_secret"] == secret
+                assert (await app.send("default", conv, "after the change")).status_code == 200
+                texts = [e["data"]["body"]["text"] for e in (await app.sync("default"))["events"]
+                         if e["kind"] == "message" and e["data"]["conversation_id"] == conv]
+                assert texts[:2] == ["before the change", "after the change"]
+                # 4. Up to date: a wrong MAC is only a wrong MAC, without the salt.
+                right, app.request_key = app.request_key, os.urandom(32)
+                await refused(app, "bad_mac", False)
+                app.request_key = right
+                assert (await app.http.get("/v1/profiles")).status_code == 200
+                # 5. A revoked device that is behind learns nothing about the passphrase.
+                devices.revoke_devices([other.device_id])
+                await refused(other, "unauthorized", False)
+                # 6. The passphrase is removed: the salt in the refusal is empty and nothing is asked.
+                store.save_passphrase(None)
+                r = await refused(app, "passphrase_changed", True)
+                assert app.open_salt(r) == b""
+                app.new_passphrase(r, "")
+                assert app.request_key == crypto.request_key(secret, b"", device_id, post_quantum)
+                assert (await app.http.get("/v1/profiles")).status_code == 200
+                # 7. A passphrase set while a phone is paired without one: asked for at the next call.
+                store.save_passphrase("fourth passphrase 4")
+                r = await refused(app, "passphrase_changed", True)
+                app.new_passphrase(r, "fourth passphrase 4")
+                assert (await app.http.get("/v1/health")).status_code == 200
+        finally:
+            await adapter.disconnect()
+
+    asyncio.run(flow())
+
+
+def test_wrong_macs_of_a_device_are_limited(env, monkeypatch, capsys):
+    """At most 10 wrong MACs of one device a minute are answered; more get 429, so a device that holds the salt
+    cannot test guesses of the passphrase through Sealish. The right MAC and other devices are never limited."""
+    registry, manager, _ = env
+    adapter = _adapter(registry, monkeypatch, [])
+    crypto = _crypto(adapter)
+    package = type(adapter).__module__.rsplit(".", 1)[0]
+    store, server = sys.modules[package + ".store"], sys.modules[package + ".server"]
+    store.save_passphrase("first passphrase 1")
+
+    async def codes(app, count: int) -> list:
+        """(status, error code) of this many calls of an app, read without checking a signature."""
+        app.verify_answers = False
+        try:
+            answers = [await app.http.get("/v1/profiles") for _ in range(count)]
+        finally:
+            app.verify_answers = True
+        assert not any("X-SSMP-Signature" in r.headers or "X-SSMP-Mac" in r.headers for r in answers)
+        return [(r.status_code, r.json()["error"]["code"], "salt" in r.json()) for r in answers]
+
+    async def flow():
+        assert await adapter.connect()
+        try:
+            async with _client(adapter) as h1, _client(adapter) as h2:
+                app, other = App(h1, crypto), App(h2, crypto)
+                for one in (app, other):
+                    r = await one.pair(_pair_code(manager, capsys), "phone", passphrase="first passphrase 1")
+                    assert r.status_code == 200
+                # A device that is behind: ten guesses get the salt, the rest get nothing.
+                store.save_passphrase("second passphrase 2")
+                app.verify_answers = False
+                r = await app.http.get("/v1/profiles")
+                app.verify_answers = True
+                for guess in range(9):
+                    app.new_passphrase(r, f"guess number {guess}")
+                    assert await codes(app, 1) == [(401, "passphrase_changed", True)]
+                assert await codes(app, 5) == [(429, "rate_limited", False)] * 5
+                # The limit is per device, and the right MAC passes while the device is limited.
+                assert await codes(other, 1) == [(401, "passphrase_changed", True)]
+                app.new_passphrase(r, "second passphrase 2")
+                assert (await app.http.get("/v1/profiles")).status_code == 200
+                # A device that is up to date is limited the same way, and free again after a minute.
+                right, app.request_key = app.request_key, os.urandom(32)
+                assert await codes(app, 2) == [(429, "rate_limited", False)] * 2
+                assert server.MAC_LIMIT == (10, 60.0)
+                times = adapter._hub._wrong_macs[app.device_id]
+                times.extend([t - 61 for t in [times.popleft() for _ in range(len(times))]])  # a minute later
+                adapter._hub._wrong_macs[other.device_id][0] -= 61
+                assert await codes(app, 12) == [(401, "bad_mac", False)] * 10 + [(429, "rate_limited", False)] * 2
+                assert list(adapter._hub._wrong_macs) == [app.device_id]  # devices without a recent one are dropped
+                app.request_key = right
+                assert (await app.http.get("/v1/profiles")).status_code == 200
+        finally:
+            await adapter.disconnect()
+
+    asyncio.run(flow())
 
 
 def test_undelivered_messages_reach_hermes_after_restart(env, monkeypatch, capsys):
@@ -1544,16 +1707,20 @@ def test_requests_are_signed_both_ways(env, monkeypatch, capsys):
                 answer = c.response_string(h["X-SSMP-Nonce"], 200, good.content)
                 assert not c.mac_ok(os.urandom(32), answer, good.headers["X-SSMP-Mac"], False)
                 assert good.headers["X-SSMP-Mac"] != h["X-SSMP-Mac"]  # an answer's MAC is not its request's
-                # The request key is kept sealed, and a device without one (paired before request keys) is refused.
+                # The device secret is kept sealed, the request key is not kept at all, and a device without a
+                # device secret (paired before device secrets) is refused.
                 store = adapter._hub.devices
-                kept = store._db.execute("SELECT request_key FROM devices WHERE id = ?", (app.device_id,)).fetchone()[0]
-                assert store.device(app.device_id)["request_key"] == app.request_key and app.request_key not in bytes(kept)
-                store._db.execute("UPDATE devices SET request_key = NULL WHERE id = ?", (app.device_id,))
+                kept = store._db.execute("SELECT device_secret FROM devices WHERE id = ?", (app.device_id,)).fetchone()[0]
+                assert store.device(app.device_id)["device_secret"] == app.device_secret
+                assert app.device_secret not in bytes(kept) and len(app.device_secret) == 32
+                assert "request_key" not in store.device(app.device_id)
+                assert app.request_key == c.request_key(app.device_secret, b"", app.device_id)
+                store._db.execute("UPDATE devices SET device_secret = NULL WHERE id = ?", (app.device_id,))
                 h = headers("GET", "/v1/profiles")
                 bare = await raw.get("/v1/profiles", headers=h)
                 assert bare.status_code == 401 and bare.json()["error"]["code"] == "unauthorized"
                 assert "X-SSMP-Signature" not in bare.headers
-                store.set_request_key(app.device_id, app.request_key)
+                store.set_device_secret(app.device_id, app.device_secret)
                 assert (await http.get("/v1/profiles")).status_code == 200
                 # A clock more than 5 minutes off: refused, with Sealish's time so the app can adjust.
                 h = headers("GET", "/v1/profiles", timestamp=str(int(time.time()) - 1000))

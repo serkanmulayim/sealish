@@ -294,10 +294,40 @@ def _hmac(key: bytes, text: str, digest: Any) -> str:
     return b64e(hmac.new(key, text.encode(), digest).digest())
 
 
-def request_key(es: bytes, ee: bytes, psk: bytes = b"") -> bytes:
-    """The request key of a device paired with P-256: every secret of its pairing, the passphrase key last. It is
-    the key of the MAC of its calls and their answers, and uses no public-key algorithm after pairing."""
-    return hkdf(es + ee + psk, "request-key")
+def device_secret(es: bytes, ee: bytes, psk: bytes = b"") -> bytes:
+    """The device secret of a device paired with P-256: every secret of its pairing, the passphrase key last. Both
+    sides keep it while the device is paired; it is never sent and never changes."""
+    return hkdf(es + ee + psk, "device-secret")
+
+
+def request_key(secret: bytes, psk: bytes, device_id: str, pq: bool = False) -> bytes:
+    """The request key of a device: its device secret, the current passphrase key (empty without a passphrase) and
+    its id (``pq``: HKDF-SHA384, for a post-quantum device). It is the key of the MAC of the device's calls and
+    their answers, and uses no public-key algorithm after pairing. The current passphrase key is in it, so a
+    passphrase change replaces the request key of every device."""
+    return (pq_hkdf if pq else hkdf)(secret + psk + device_id.encode(), "request-key")
+
+
+def salt_aad(device_id: str, pq: bool = False) -> str:
+    """AAD of a passphrase salt that is sealed for one device."""
+    return f"{PQ_V if pq else V}|salt|{device_id}"
+
+
+def seal_salt(secret: bytes, device_id: str, salt: bytes, pq: bool = False, iv: Optional[bytes] = None) -> bytes:
+    """The passphrase's salt sealed for one device, with a key from its device secret (an empty salt: Sealish has no
+    passphrase). The salt is otherwise only in the QR; sealed, it stays unreadable on the network."""
+    return seal((pq_hkdf if pq else hkdf)(secret, "salt"), salt, salt_aad(device_id, pq), iv)
+
+
+def open_salt(secret: bytes, device_id: str, blob: bytes, pq: bool = False) -> bytes:
+    """The salt that ``seal_salt`` sealed for this device."""
+    return unseal((pq_hkdf if pq else hkdf)(secret, "salt"), blob, salt_aad(device_id, pq))
+
+
+def passphrase_mark(salt: bytes) -> str:
+    """The mark of one passphrase: the hex SHA-256 of its salt (of nothing, without a passphrase). It names a
+    passphrase without giving its salt."""
+    return hashlib.sha256(salt).hexdigest()
 
 
 def mac(key: bytes, text: str) -> str:
@@ -539,9 +569,9 @@ def pq_pair_resp_key(es: bytes, ee: bytes, ps: bytes, pe: bytes, psk: bytes = b"
     return pq_hkdf(es + ee + ps + pe + psk, "pair-resp")
 
 
-def pq_request_key(es: bytes, ee: bytes, ps: bytes, pe: bytes, psk: bytes = b"") -> bytes:
-    """The request key of a post-quantum device: all four secrets of its pairing and the passphrase key."""
-    return pq_hkdf(es + ee + ps + pe + psk, "request-key")
+def pq_device_secret(es: bytes, ee: bytes, ps: bytes, pe: bytes, psk: bytes = b"") -> bytes:
+    """The device secret of a post-quantum device: all four secrets of its pairing and the passphrase key."""
+    return pq_hkdf(es + ee + ps + pe + psk, "device-secret")
 
 
 def pq_mac(key: bytes, text: str) -> str:

@@ -97,7 +97,11 @@ SCHEMAS: dict[str, Any] = {
     "Error": _obj({"error": _obj({"code": _STR, "message": _STR, "device": {
                        "type": "string", "description": "only with unauthorized for a revoked device: its id"}},
                        ["code", "message"]),
-                   "server_time": {"type": "integer", "description": "only with bad_time"}}, ["error"]),
+                   "server_time": {"type": "integer", "description": "only with bad_time"},
+                   "salt": {"type": "string", "description": "only with passphrase_changed: the new passphrase "
+                            "salt (empty: no passphrase), base64url of AES-256-GCM under HKDF(device secret, "
+                            "\"salt\"), AAD ssmp/v1|salt|<device_id> (ssmp/v2 for a post-quantum device)"}},
+                  ["error"]),
     "Health": _obj({"server": {"const": "ssmp"}, "version": _STR,
                     "protocol": _obj({"min": {"type": "integer"}, "max": {"type": "integer"},
                                       "deprecated": {"type": "array", "items": {"type": "integer"}}}),
@@ -194,9 +198,11 @@ _PARAMS: dict[str, Any] = {
                     "description": "Post-quantum devices only, and required for them: ML-DSA-87 (base64url) by the "
                                    "device's ML-DSA key over the same ssmp/v2|req|… string"},
     "Mac": {"name": "X-SSMP-Mac", "in": "header", "required": True, "schema": _STR,
-            "description": "HMAC (base64url) of the same request string under the device's request key from "
-                           "pairing: HMAC-SHA256 over the ssmp/v1 string, or HMAC-SHA384 over the ssmp/v2 string "
-                           "for a post-quantum device. Missing: 401 mac_required; wrong: 401 bad_mac"},
+            "description": "HMAC (base64url) of the same request string under the device's request key "
+                           "(from the device secret of pairing, the current passphrase key and the device id): HMAC-SHA256 over the ssmp/v1 string, or HMAC-SHA384 over the ssmp/v2 string "
+                           "for a post-quantum device. Missing: 401 mac_required; wrong: 401 bad_mac, or 401 passphrase_changed "
+                           "with the new salt when the device is behind a passphrase change; more than 10 wrong "
+                           "ones of a device in a minute: 429 rate_limited"},
     "Token": {"name": "X-SSMP-Token", "in": "header", "required": False, "schema": _STR,
               "description": "Only when Sealish has a pairing passphrase: base64url of HMAC-SHA384(HKDF(passphrase "
                              "key, \"api-token\"), ssmp/v2|open|METHOD|path?query|time|nonce|body hash), with the "

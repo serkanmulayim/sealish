@@ -2306,6 +2306,10 @@
           "server_time": {
             "type": "integer",
             "description": "only with bad_time"
+          },
+          "salt": {
+            "type": "string",
+            "description": "only with passphrase_changed: the new passphrase salt (empty: no passphrase), base64url of AES-256-GCM under HKDF(device secret, \"salt\"), AAD ssmp/v1|salt|<device_id> (ssmp/v2 for a post-quantum device)"
           }
         },
         "required": [
@@ -2996,7 +3000,7 @@
         "schema": {
           "type": "string"
         },
-        "description": "HMAC (base64url) of the same request string under the device's request key from pairing: HMAC-SHA256 over the ssmp/v1 string, or HMAC-SHA384 over the ssmp/v2 string for a post-quantum device. Missing: 401 mac_required; wrong: 401 bad_mac"
+        "description": "HMAC (base64url) of the same request string under the device's request key (from the device secret of pairing, the current passphrase key and the device id): HMAC-SHA256 over the ssmp/v1 string, or HMAC-SHA384 over the ssmp/v2 string for a post-quantum device. Missing: 401 mac_required; wrong: 401 bad_mac, or 401 passphrase_changed with the new salt when the device is behind a passphrase change; more than 10 wrong ones of a device in a minute: 429 rate_limited"
       },
       "Token": {
         "name": "X-SSMP-Token",

@@ -24,7 +24,7 @@ hermes sealish pair                              # QR for your app: one use, 5 m
 hermes sealish status                            # shared settings, this profile on/off, a live HTTPS self-check
 hermes sealish devices                           # paired phones, each with its mode (post-quantum or P-256)
 hermes sealish revoke <id>                       # lock one phone out now (its id, or its first 6+ characters); no key changes
-hermes sealish passphrase [--remove]             # set, change or remove the pairing passphrase
+hermes sealish passphrase [--remove]             # set, change or remove the pairing passphrase; paired phones ask for the new one
 hermes sealish home [on|off] [--name <title>]    # the home chat for cron results and `hermes send` (section 4)
 hermes sealish voice [on|off]                    # let the app send voice messages (section 5)
 hermes sealish ntfy [on|off|test]                # "You have messages" through ntfy, experimental (section 6)

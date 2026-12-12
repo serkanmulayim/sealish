@@ -119,7 +119,10 @@ break both. Nothing has to be turned on.
 **What a passphrase adds.** The [passphrase](encryption-and-pairing-protocol.md#passphrase) key (PBKDF2, 600000
 rounds) is mixed into the keys that seal the pairing request and the pairing answer, in both modes. These boxes
 carry the phone's public keys and the KEKs. Whoever breaks the key agreement therefore still cannot open a
-recorded pairing: that also needs the passphrase and its salt, and the salt is only in the QR.
+recorded pairing: that also needs the passphrase and its salt, and the salt is only in the QR. The current
+passphrase key is also in every device's request key, so
+[a passphrase change](encryption-and-pairing-protocol.md#a-passphrase-change) replaces all of them, and each phone
+asks for the new passphrase once, without pairing again.
 
 **If the post-quantum algorithms are broken too.** Not covered. A pairing made with a passphrase stays closed
 as described above, because PBKDF2, HKDF and AES-256-GCM are not public-key cryptography. A later protocol
