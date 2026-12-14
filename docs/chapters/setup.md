@@ -156,7 +156,7 @@ with what it needs, e.g. its API key); `hermes sealish status` says so. Restart 
 ## 6. Notifications
 
 Optional, off by default, experimental: while the app is closed, the phone's [ntfy](https://ntfy.sh) app shows "You
-have messages in Purpie" ([what it does](notifications.md#1-what-it-does)). One setting for every profile Sealish
+have messages in Sealwing" ([what it does](notifications.md#1-what-it-does)). One setting for every profile Sealish
 serves. Needs [Tailscale](tailscale.md) and the ntfy program on the Hermes machine.
 
 ```

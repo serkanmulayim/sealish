@@ -131,7 +131,7 @@ SCHEMAS: dict[str, Any] = {
                   "topic": {**_STR, "description": "this phone's own topic: sealish- and random characters"}},
                  ["url", "topic"]),
     "NotificationsOn": _obj({"client": {**_STR, "description": "the app's id in Sealish's fixed list of clients (e.g. "
-                                        "purpie): selects the notification's title, text and tap link. Unknown or "
+                                        "sealwing): selects the notification's title, text and tap link. Unknown or "
                                         "missing: a neutral notification"},
                              "platform": {**_STR, "description": "android or ios; an iPhone makes Sealish turn on "
                                           "ntfy's wake-up through ntfy.sh"}}),

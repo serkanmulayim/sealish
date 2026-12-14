@@ -41,14 +41,14 @@ sequenceDiagram
     participant P as ntfy app (phone)
     H->>I: reply, file, approval or question
     I->>I: wait 10 s: does this phone ask for news?
-    I->>N: POST /<this phone's topic>: "You have messages in Purpie"
+    I->>N: POST /<this phone's topic>: "You have messages in Sealwing"
     N->>P: notification (through Tailscale)
     P->>P: tap opens the app
 ```
 
 - **Needs [Tailscale](tailscale.md)** on the Hermes machine and on the phone. Phones reach ntfy only at
   `https://<machine>.<tailnet>.ts.net:8443`; ntfy itself listens on `127.0.0.1`.
-- **Always the same notification** for an app: title `Purpie`, text `You have messages in Purpie`, a tap opens the
+- **Always the same notification** for an app: title `Sealwing`, text `You have messages in Sealwing`, a tap opens the
   app. Nothing from a chat, a profile or a device is in it. An app Sealish does not know gets `Hermes`,
   `You have new messages`, no tap link.
 - **One topic per phone** (`sealish-` and 12 random characters), for every profile Sealish serves.
@@ -107,7 +107,7 @@ on. No account or password is entered in the ntfy app.
 
 **Android**
 
-1. In the app (Purpie): Settings → Notifications → **Notify through ntfy**. The phone gets its own topic from Sealish
+1. In the Sealwing app: Settings → Notifications → **Notify through ntfy**. The phone gets its own topic from Sealish
    ([API](api.md#2-endpoints)).
 2. **Open in ntfy**: the ntfy app opens, subscribed to that server and topic. Allow its notifications.
 3. Turn **Notify in the background** off, or the app shows the messages itself and ntfy sends nothing.
@@ -115,7 +115,7 @@ on. No account or password is entered in the ntfy app.
 
 **iPhone and iPad**
 
-1. In the app (Purpie): Settings → Notifications → **Notify through ntfy**.
+1. In the Sealwing app: Settings → Notifications → **Notify through ntfy**.
 2. In the ntfy app: **+**, turn on "Use another server", and paste the server and the topic (the app has a copy
    button for each). Allow its notifications.
 3. **Send a test notification** shows whether it arrives.

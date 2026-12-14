@@ -2498,7 +2498,7 @@
         "properties": {
           "client": {
             "type": "string",
-            "description": "the app's id in Sealish's fixed list of clients (e.g. purpie): selects the notification's title, text and tap link. Unknown or missing: a neutral notification"
+            "description": "the app's id in Sealish's fixed list of clients (e.g. sealwing): selects the notification's title, text and tap link. Unknown or missing: a neutral notification"
           },
           "platform": {
             "type": "string",

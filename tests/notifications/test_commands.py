@@ -181,11 +181,11 @@ def test_ntfy_test_and_status_with_a_running_gateway(env, monkeypatch, capsys, n
                 out = capsys.readouterr().out
                 assert "The ntfy server refuses posts without Sealish's account." in out
                 assert "No phone has its notifications on" in out
-                details = (await http.put("/v1/notifications", json={"client": "purpie", "platform": "android"})).json()["ntfy"]
+                details = (await http.put("/v1/notifications", json={"client": "sealwing", "platform": "android"})).json()["ntfy"]
                 await asyncio.to_thread(_ntfy, manager, "test")
                 out = capsys.readouterr().out
                 assert "Sent the notification to 1 of 1 phone(s)." in out
-                assert [m["message"] for m in await messages(settings.url, details["topic"])] == ["You have messages in Purpie"]
+                assert [m["message"] for m in await messages(settings.url, details["topic"])] == ["You have messages in Sealwing"]
                 # The Tailscale address of these tests does not exist: said, with the line to run.
                 assert f"{APP_URL} does not answer from this machine" in out and "tailscale serve --bg --https=8443" in out
                 await asyncio.to_thread(_cli, manager, sealish_cmd="status")
@@ -230,19 +230,19 @@ def test_settings_topics_and_the_fixed_lists(env):
         assert not cfg.TOPIC_RE.match(other), other
     # A post to something that is not one of Sealish's topics is never made.
     notifier = module(manager, "notifications.notifier")
-    assert asyncio.run(notifier.publish("http://127.0.0.1:9", "other-topic", "purpie", "x")) == (False, "not a topic of Sealish")
-    assert asyncio.run(notifier.publish("http://127.0.0.1:9", "sealish-abcdefghijkl\n", "purpie", "x")) == (False, "not a topic of Sealish")
+    assert asyncio.run(notifier.publish("http://127.0.0.1:9", "other-topic", "sealwing", "x")) == (False, "not a topic of Sealish")
+    assert asyncio.run(notifier.publish("http://127.0.0.1:9", "sealish-abcdefghijkl\n", "sealwing", "x")) == (False, "not a topic of Sealish")
     # The account's secret: long, made once, readable by the owner only.
     secret = cfg.secret()
     assert len(secret) >= 32 and cfg.secret() == secret
     assert (cfg.folder() / "account").stat().st_mode & 0o077 == 0
     # The fixed lists: only exact entries select something.
-    assert cfg.client_of("purpie") == ("purpie", cfg.CLIENTS["purpie"])
-    for other in ("Purpie", "purpie ", "", None, 7, ["purpie"], {"purpie": 1}, "purpie://open"):
+    assert cfg.client_of("sealwing") == ("sealwing", cfg.CLIENTS["sealwing"])
+    for other in ("Sealwing", "sealwing ", "", None, 7, ["sealwing"], {"sealwing": 1}, "sealwing://open"):
         assert cfg.client_of(other) == ("", cfg.NEUTRAL), other
     assert [cfg.platform_of(p) for p in ("android", "ios", "iOS", "", None, ["ios"], "windows")] == ["android", "ios", "", "", "", "", ""]
-    assert cfg.NEUTRAL.click == "" and all(c.click in ("", "purpie://open") for c in cfg.CLIENTS.values())
-    headers = notifier.headers(cfg.CLIENTS["purpie"], "pw")
+    assert cfg.NEUTRAL.click == "" and all(c.click in ("", "sealwing://open") for c in cfg.CLIENTS.values())
+    headers = notifier.headers(cfg.CLIENTS["sealwing"], "pw")
     assert set(headers) == {"Title", "Content-Type", "Authorization", "Click"} and "Icon" not in headers
     assert "Click" not in notifier.headers(cfg.NEUTRAL, "pw")
     # ntfy's configuration never opens it up.

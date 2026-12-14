@@ -4,8 +4,9 @@
 
 A [Hermes Agent](https://github.com/NousResearch/hermes-agent) platform plugin that serves chat apps directly from
 the Hermes gateway, with no backend in between. It speaks SSMP (the Sealwing Secure Messaging Protocol), so any app
-that speaks SSMP can use it; [Purpie](https://github.com/serkanmulayim/purpie) (Android, iOS, macOS) is the first.
-SSMP is specified in [Sealwing](https://github.com/serkanmulayim/sealwing)'s documentation (`docs/protocol/`).
+that speaks SSMP can use it; the [Sealwing app](https://github.com/serkanmulayim/sealwing-app) (Android, iOS, macOS) is
+the first. SSMP is specified in the [Sealwing agent](https://github.com/serkanmulayim/sealwing)'s documentation
+(`docs/protocol/`).
 
 ```mermaid
 flowchart LR

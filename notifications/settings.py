@@ -47,7 +47,7 @@ class Client(NamedTuple):
 
 # The fixed list of clients. A phone names its client id when it turns its switch on; only an id listed here is
 # used, any other gets NEUTRAL. A new client is a new line here.
-CLIENTS = {"purpie": Client("Purpie", "You have messages in Purpie", "purpie://open")}
+CLIENTS = {"sealwing": Client("Sealwing", "You have messages in Sealwing", "sealwing://open")}
 NEUTRAL = Client("Hermes", "You have new messages", "")  # for a client that is not in the list
 PLATFORMS = ("android", "ios")  # what a phone may state; an iPhone needs ntfy's wake-up through ntfy.sh
 

@@ -14,7 +14,7 @@ from helpers import APP_URL, Recorder, messages, module, ready, script, status, 
 from test_sealish import _adapter, _cli, _pair_code, _paired, _schema_check
 
 GRACE = 0.3  # the tests' grace time (the real one is 10 s)
-PURPIE = {"title": "Purpie", "message": "You have messages in Purpie", "click": "purpie://open"}  # the fixed notification
+SEALWING = {"title": "Sealwing", "message": "You have messages in Sealwing", "click": "sealwing://open"}  # the fixed notification
 
 
 def _client(adapter):
@@ -28,7 +28,7 @@ async def _connect(adapter) -> None:
     adapter._hub.notifier.grace = GRACE
 
 
-async def _on(http, client="purpie", platform="android") -> dict:
+async def _on(http, client="sealwing", platform="android") -> dict:
     """Turn a phone's notifications on; returns {url, topic}."""
     answer = await http.put("/v1/notifications", json={"client": client, "platform": platform})
     assert answer.status_code == 200, answer.text
@@ -82,7 +82,7 @@ def test_who_is_notified_and_what_the_notification_holds(env, monkeypatch, capsy
                 assert await held() == (1, 1)
                 for topic in (a["topic"], b["topic"]):
                     found = await messages(settings.url, topic)
-                    assert _shown(found) == [PURPIE]
+                    assert _shown(found) == [SEALWING]
                     assert secret not in repr(found) and conv not in repr(found)
                     assert "icon" not in found[0] and "actions" not in found[0] and "attachment" not in found[0]
                 # 2. More messages before a phone comes back: no second notification.
@@ -115,7 +115,7 @@ def test_who_is_notified_and_what_the_notification_holds(env, monkeypatch, capsy
                 tested = await http_a.post("/v1/notifications/test")
                 assert tested.status_code == 200 and tested.json() == {"sent": True, "problem": ""}
                 _schema_check("NotificationsTest", tested.json())
-                assert await held() == (2, 2) and _shown(await messages(settings.url, a["topic"]))[-1] == PURPIE
+                assert await held() == (2, 2) and _shown(await messages(settings.url, a["topic"]))[-1] == SEALWING
                 again = await http_a.post("/v1/notifications/test")
                 assert again.status_code == 429 and again.json()["error"]["code"] == "rate_limited"
                 assert await held() == (2, 2)
@@ -134,14 +134,14 @@ def test_who_is_notified_and_what_the_notification_holds(env, monkeypatch, capsy
                 assert (await adapter.send(conv, "after A was revoked")).success
                 assert (await registry.get("sealish").standalone_sender_fn(None, conv, "cron after the revoke"))["success"]
                 assert await held() == (4, 3)
-                assert (await http_a.put("/v1/notifications", json={"client": "purpie"})).status_code == 401
+                assert (await http_a.put("/v1/notifications", json={"client": "sealwing"})).status_code == 401
                 assert (await http_a.post("/v1/notifications/test")).status_code == 401
                 # B switches on again: a new topic, unknown to the revoked phone, and the old one stays silent.
                 b2 = await _on(http_b)
                 assert b2["topic"] not in (a["topic"], b["topic"])
                 assert (await adapter.send(conv, "for B's new topic")).success
                 await asyncio.sleep(GRACE + 0.5)
-                assert _shown(await messages(settings.url, b2["topic"])) == [PURPIE]
+                assert _shown(await messages(settings.url, b2["topic"])) == [SEALWING]
                 assert await held() == (4, 3)
                 # Every reply was stored, whatever happened to the notifications.
                 await phone_b.refresh_keys()  # the revoke started a new encryption key
@@ -173,7 +173,7 @@ def test_nothing_a_phone_states_reaches_a_notification(env, monkeypatch, capsys,
                 await _paired(http, adapter, _pair_code(manager, capsys))
                 await ready(adapter)
                 for body in ({"client": evil, "platform": evil, "title": evil, "click": evil, "topic": "sealish-" + "a" * 12,
-                              "url": evil}, {"client": ["purpie"], "platform": {"ios": True}}, {}):
+                              "url": evil}, {"client": ["sealwing"], "platform": {"ios": True}}, {}):
                     answer = await http.put("/v1/notifications", json=body)
                     assert answer.status_code == 200, answer.text
                     details = answer.json()["ntfy"]
@@ -188,13 +188,13 @@ def test_nothing_a_phone_states_reaches_a_notification(env, monkeypatch, capsys,
                 assert _shown(found) == [{"title": "Hermes", "message": "You have new messages", "click": ""}]
                 assert "evil" not in repr(found) and "click" not in found[0]
                 # Naming the listed client later selects its entry.
-                await http.put("/v1/notifications", json={"client": "purpie", "platform": "android"})
-                assert adapter._hub.devices.notify_topics()[0]["client"] == "purpie"
+                await http.put("/v1/notifications", json={"client": "sealwing", "platform": "android"})
+                assert adapter._hub.devices.notify_topics()[0]["client"] == "sealwing"
         finally:
             await adapter.disconnect()
 
     asyncio.run(flow())
-    assert set(cfg.CLIENTS) == {"purpie"} and cfg.CLIENTS["purpie"].click == "purpie://open"
+    assert set(cfg.CLIENTS) == {"sealwing"} and cfg.CLIENTS["sealwing"].click == "sealwing://open"
     assert evil.encode() not in (cfg.folder() / "cache.db").read_bytes()
 
 
@@ -234,7 +234,7 @@ def test_a_phone_is_judged_per_profile(env, monkeypatch, capsys, ntfy_program):
                 await asyncio.sleep(0.05)
                 assert (await work.send(uuid.uuid4().hex, "in the work profile")).success
                 await asyncio.sleep(GRACE + 0.5)
-                assert _shown(await messages(settings.url, details["topic"])) == [PURPIE]
+                assert _shown(await messages(settings.url, details["topic"])) == [SEALWING]
                 # Asking the work profile for news makes the phone due again; connected to both: nothing.
                 work_cursor = (await phone.sync("work"))["cursor"]
                 waiting_work = asyncio.create_task(phone.sync("work", work_cursor, wait=3))
@@ -282,8 +282,8 @@ def test_iphones_turn_the_wake_up_on_and_off(env, monkeypatch, capsys, ntfy_prog
                 conv = uuid.uuid4().hex
                 assert (await adapter.send(conv, "a private text")).success
                 await asyncio.sleep(GRACE + 0.8)
-                assert _shown(await messages(settings.url, android["topic"])) == [PURPIE]  # Android still works
-                assert _shown(await messages(settings.url, apple["topic"])) == [PURPIE]
+                assert _shown(await messages(settings.url, android["topic"])) == [SEALWING]  # Android still works
+                assert _shown(await messages(settings.url, apple["topic"])) == [SEALWING]
                 # What left for the wake-up server: one request per notification, with nothing readable in it.
                 for _ in range(40):
                     if len(upstream.requests) >= 2:
@@ -293,7 +293,7 @@ def test_iphones_turn_the_wake_up_on_and_off(env, monkeypatch, capsys, ntfy_prog
                 for method, path, headers, body in upstream.requests:
                     sent = repr((path, headers, body))
                     assert method == "POST" and "x-poll-id" in headers
-                    for hidden in ("a private text", "You have messages", "Purpie", android["topic"], apple["topic"],
+                    for hidden in ("a private text", "You have messages", "Sealwing", android["topic"], apple["topic"],
                                    cfg.secret(), "my-hermes"):
                         assert hidden not in sent, hidden
                 # The iPhone switches off: the wake-up goes away, nothing more leaves the machine.
@@ -334,7 +334,7 @@ def test_notifications_off_for_the_deployment(env, monkeypatch, capsys, ntfy_pro
             async with _client(adapter) as http:
                 await _paired(http, adapter, _pair_code(manager, capsys))
                 assert (await http.get("/v1/profiles")).json()["notifications"] is False
-                refused = await http.put("/v1/notifications", json={"client": "purpie", "platform": "android"})
+                refused = await http.put("/v1/notifications", json={"client": "sealwing", "platform": "android"})
                 assert refused.status_code == 409 and refused.json()["error"]["code"] == "notifications_off"
                 assert (await http.post("/v1/notifications/test")).json()["error"]["code"] == "notifications_off"
                 assert (await http.delete("/v1/notifications")).json() == {"ntfy": None}
