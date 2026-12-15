@@ -22,7 +22,9 @@ hermes sealish pair                              # QR for your app: one use, 5 m
 
 # day to day
 hermes sealish status                            # shared settings, this profile on/off, a live HTTPS self-check
-hermes sealish devices                           # paired phones, each with its mode (post-quantum or P-256)
+hermes sealish pair --profile <id>               # a QR for a phone that reaches this profile only; once per profile (section 3.1)
+hermes sealish devices                           # paired phones: mode (post-quantum or P-256), type, assigned profiles
+hermes sealish assign <id> <profile>…            # a phone's profiles (its id, or its first 6+ characters); --all: every profile again
 hermes sealish revoke <id>                       # lock one phone out now (its id, or its first 6+ characters); no key changes
 hermes sealish passphrase [--remove]             # set, change or remove the pairing passphrase; paired phones ask for the new one
 hermes sealish home [on|off] [--name <title>]    # the home chat for cron results and `hermes send` (section 4)
@@ -126,10 +128,50 @@ Without the question: `hermes sealish setup --ecc-only-phones` or `--no-ecc-only
 ## 3. Pairing
 
 `hermes sealish pair` prints a QR and the same content as text (`ssmp1.…`). Scan it in the app, or paste the text.
-One QR covers every served profile; it works once, for 5 minutes, and a new QR ends the earlier ones. Each phone
+One QR covers every served profile, unless it [names profiles](#31-profiles-of-a-phone); it works once, for 5
+minutes, and a new QR ends the earlier ones. Each phone
 pairs with its own QR and can be revoked on its own. With a pairing passphrase, type it in the app too. Make it
 complex and long: five or more random words, or a long mix of letters, digits and symbols. The same QR pairs phones on every system, each in the best mode it supports
 ([post-quantum](#post-quantum)). The handshake: [pairing](encryption-and-pairing-protocol.md#4-pairing).
+
+`hermes sealish devices` lists the paired phones: id, name, mode and state, and below it the
+[type the phone gave](encryption-and-pairing-protocol.md#the-devices-type) (`not given` when it gave none) and
+its profiles.
+
+### 3.1 Profiles of a phone
+
+A paired phone reaches every profile, also the ones added later, unless it is **assigned** profiles: then it
+reaches these and no other. An assigned list with nothing in it means no profile.
+
+```mermaid
+sequenceDiagram
+    participant O as Owner (terminal)
+    participant S as Sealish
+    participant A as App
+    O->>S: hermes sealish pair --profile work
+    A->>S: pair with the code
+    S-->>A: paired (assigned: work)
+    A->>S: GET /v1/profiles
+    S-->>A: work
+    A->>S: any request of the profile default
+    S-->>A: 404 unknown_profile
+    O->>S: hermes sealish assign <device> default work
+    A->>S: GET /v1/profiles
+    S-->>A: default, work
+```
+
+| | |
+|---|---|
+| Set | With the pairing code (`hermes sealish pair --profile <id>`, once per profile), or later with `hermes sealish assign <device> <profile>…`; `hermes sealish assign <device> --all` gives every profile again. At the terminal only: no request of an app reads or changes it |
+| The profile's id | Its Hermes name (`hermes profile list`); `default` is the main profile. An id that is no profile is refused, before a code is made |
+| The device | Named by its id or its first 6 or more characters (`hermes sealish devices`). Only a paired phone that is not revoked can be assigned |
+| Counts | From the phone's next request, without a new pairing and without a gateway restart. A [`sync`](api.md#4-sync) that is waiting ends within seconds |
+| A profile that is not assigned | Is not in the phone's list, and answers every request as a profile that is not there (`404 unknown_profile`). The phone gets no [notification](notifications.md#1-what-it-does) of it |
+| Shown | `hermes sealish devices`: `every profile`, `none`, or the ids |
+| Kept | With the phone's entry in `deployment.db`: the ids of its profiles plain, like the ids themselves; the type sealed |
+| The log | An assignment is logged with the phone's id and the number of profiles, never their ids |
+| The keys | All paired phones hold the same keys ([devices](encryption-and-pairing-protocol.md#8-devices)), also a phone with some profiles only. The limit is in what Sealish answers: it gives such a phone nothing of another profile |
+| A profile taken from a phone | Refuses the phone from then on. What the phone already downloaded stays on the phone |
 
 ## 4. Home chat
 

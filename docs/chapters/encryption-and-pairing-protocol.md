@@ -207,6 +207,22 @@ out from its system version and its libraries and sends it as `caps` inside the 
 Nobody on the path can remove or change the list to push a capable phone down to P-256: it is inside the
 sealed box, and a post-quantum answer is bound to it through its AAD.
 
+### The device's type
+
+`device_type` is an optional text in the box of the pairing request, in both modes: what the device is, for the
+owner's list of paired devices, e.g. its maker and model (`Samsung SM-S921B`, `iPad`). It changes no step of the
+pairing and no key.
+
+| Side | Does |
+|---|---|
+| App | Sends it or leaves it out. Up to 40 characters of letters, digits, spaces and `- _ . , ( ) + /` |
+| Sealish | Keeps what it knows how to show and leaves the rest out: other characters, and everything after 40. An empty result is kept as no type. A request without the field, or with a field Sealish does not know, pairs as before |
+
+- It is what the device says about itself: a label, and no proof of what the device is.
+- Sealish keeps it with the device's entry, sealed with its master key like the device secret. No answer to an
+  app holds it, and the log does not.
+- `hermes sealish devices` shows it for each device, and `not given` when there is none.
+
 ### The pairing QR
 
 `hermes sealish pair` prints a QR and, under it, the same content as text (`ssmp1.…`). An app scans the QR or the
@@ -250,7 +266,8 @@ refuses the QR and asks for an update. A Hermes without the algorithms prints th
    - `epk`: `e`'s public key (uncompressed, base64url);
    - `box`: `{code, device_name, agree_key, sign_key}` (the two public keys, uncompressed, base64url), sealed
      with `HKDF(es‖p, "pair-req")` and AAD `ssmp/v1|pair|req|<epk>`. An app that knows
-     [capabilities](#capabilities) adds `caps` when its list is not empty.
+     [capabilities](#capabilities) adds `caps` when its list is not empty. An app may add
+     [`device_type`](#the-devices-type).
 2. **Sealish** computes the same `es` from its pairing private key and `epk`, opens the box and redeems the code
    (an unknown, used or expired code is refused). It creates a new `device_id`, stores the two public keys under
    it, creates a one-time key pair `s`, computes `ee = ECDH(s, epk)` and responds:
@@ -594,8 +611,11 @@ KEKs are also locked to the device's ML-KEM key (`pq: {ct}`).
   `hermes sealish devices` shows each device's mode.
 - All paired apps receive the same KEKs, so each can read every conversation; a newly paired app can fetch any
   of the history ([starting on a new device](api.md#4-sync)).
-- One pairing covers every profile Sealish serves.
-- `hermes sealish devices` lists them; `hermes sealish revoke <id>` locks one out at once and changes no key
+- One pairing covers every profile Sealish serves, unless the owner
+  [assigns the device some profiles only](setup.md#31-profiles-of-a-phone). The assignment is made on the Hermes
+  machine; no request reads or changes it. The device's id and its state (paired or revoked) stay as they are.
+- `hermes sealish devices` lists them, each with [the type it gave](#the-devices-type) and the profiles it is
+  assigned; `hermes sealish revoke <id>` locks one out at once and changes no key
   ([revoke, rotate, relock](revoke-rotate-relock.md)). A `sync` of that device that is waiting at that moment
   ends within seconds with the [refusal](#refusals).
 - An app that pairs again becomes a new device next to its old entry. It then revokes the old entry itself with

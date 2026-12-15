@@ -26,7 +26,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from . import crypto
 from .notifications.notifier import Notifier
 from .openapi import ROUTES
-from .store import Store, clean_name, ecc_only_allowed, load_passphrase
+from .store import Store, clean_device_type, clean_name, ecc_only_allowed, load_passphrase
 
 logger = logging.getLogger(__name__)
 
@@ -42,7 +42,9 @@ PQ_SIGNATURE_HEADER = "X-SSMP-Signature-PQ"  # post-quantum devices: the ML-DSA-
 TOKEN_HEADER = "X-SSMP-Token"  # unsigned calls, when Sealish has a passphrase: the token of that one call
 MAC_HEADER = "X-SSMP-Mac"  # signed calls and their answers: the HMAC under the device's request key
 UNSIGNED_PATHS = tuple(r.path for r in ROUTES if not r.signed)  # the only requests without signing
-HUB_VERSION = 2  # interface between the shared hub and each profile's plugin copy
+# Interface between the shared hub and each profile's plugin copy. 3: the hub's device has ``profiles``, and a
+# profile's waiting sync ends when the profile is taken from the device (an older copy would go on answering it).
+HUB_VERSION = 3
 # Answer to a P-256-only pairing request when the setup setting refuses such phones (error code pq_required).
 PQ_REQUIRED = ("This Hermes accepts only phones with post-quantum cryptography (PQC). This phone or app version does "
                "not support it: PQC needs Android 17 or newer, or iOS 26 or newer, and the newest app.")
@@ -145,10 +147,18 @@ class ProfileApi:
         if self.notifier is not None and not self.closed:
             self.notifier.unseen(self.profile)
 
-    def _revoked(self, device_id: str) -> bool:
-        """Whether the device was revoked since its request was accepted (read from the device store again)."""
+    def _lost(self, device_id: str) -> Optional[web.Response]:
+        """The refusal for a device that was revoked, or that this profile was taken from, since its request was
+        accepted (read from the device store again: both are done in the terminal, by another process); None
+        when it still stands."""
         device = self.devices.device(device_id) if self.devices is not None else None
-        return bool(device and device["revoked"])
+        if device is None:
+            return None
+        if device["revoked"]:
+            return _revoked_refusal(device_id)
+        if device["profiles"] is not None and self.profile not in device["profiles"]:
+            return _unknown_profile()
+        return None
 
     def summary(self) -> dict[str, Any]:
         """Row for GET /v1/profiles."""
@@ -303,7 +313,6 @@ class ProfileApi:
                                       "boot": self.boot, "kek": self.store.keyring.current()[0]})
         deadline = time.monotonic() + wait
         device_id = request[DEVICE_KEY]["id"]
-        waited = False
         while True:
             self._changed.clear()
             events = self.store.events_after(cursor)
@@ -314,12 +323,11 @@ class ProfileApi:
                 await asyncio.wait_for(self._changed.wait(), timeout=min(remaining, SYNC_RECHECK_S))
             except asyncio.TimeoutError:
                 pass
-            waited = True
-            if self._revoked(device_id):
-                break
-        # A request that waited was checked up to 10 minutes ago: a device revoked meanwhile gets nothing.
-        if waited and self._revoked(device_id):
-            return _revoked_refusal(device_id)
+            # A request that waits was checked up to 10 minutes ago: a device that was revoked, or that this
+            # profile was taken from, meanwhile gets nothing more of it, also not the news that just arrived.
+            refusal = self._lost(device_id)
+            if refusal is not None:
+                return refusal
         now = time.time()
         typing = [c for c, until in self._typing.items() if until > now]
         # "kek": the current KEK's id in every answer, so an app fetches the keys right after a rotation and
@@ -641,9 +649,13 @@ class Hub:
     def _route(self, method: str):
         """Handler that forwards to the named method of the requested profile's API."""
         async def handle(request: web.Request) -> web.StreamResponse:
-            api = self.profiles.get(request.match_info["profile"])
+            profile = request.match_info["profile"]
+            # A profile that the device is not assigned is to it as one that is not there: the same answer, before
+            # anything of the profile is read, so the device cannot tell which profiles exist.
+            mine = request[DEVICE_KEY]["profiles"]
+            api = self.profiles.get(profile) if mine is None or profile in mine else None
             if api is None:
-                return _error(404, "unknown_profile", "No such profile here, or it is not running Sealish.")
+                return _unknown_profile()
             if not hasattr(api, method):  # that profile runs an older copy of the plugin
                 return _error(404, "not_found", "This profile's Sealish is older and cannot do this; update it.")
             return await getattr(api, method)(request)
@@ -708,6 +720,8 @@ class Hub:
                 req_key, req_aad = crypto.pair_req_key(es, psk), crypto.pair_req_aad(app_epk)
             req = json.loads(crypto.unseal(req_key, crypto.b64d(str(body.get("box") or "")), req_aad))
             code, device_name = str(req["code"]), str(req.get("device_name") or "device")
+            # Optional, and a label only: what the device says it is. A field Sealish does not know is ignored.
+            device_type = clean_device_type(req.get("device_type"))
             agree_public, sign_public = crypto.b64d(str(req["agree_key"])), crypto.b64d(str(req["sign_key"]))
             crypto.load_public(agree_public), crypto.load_public(sign_public)  # valid P-256 points
             caps = req.get("caps") if isinstance(req.get("caps"), list) else []  # what the app says it supports
@@ -742,6 +756,7 @@ class Hub:
             self.devices.count_failed_guess()
             return _error(403, "bad_code", "Unknown or expired code. Run `hermes sealish pair` for a new one.")
         self.devices.set_device_keys(device_id, agree_public, sign_public, kem_public, dsa_public, ",".join(caps))
+        self.devices.set_device_type(device_id, device_type)
         server_eph = ec.generate_private_key(ec.SECP256R1())
         server_epk = crypto.b64e(crypto.public_bytes(server_eph))
         ee = crypto.ecdh(server_eph, app_public)
@@ -760,8 +775,11 @@ class Hub:
         self.devices.set_proved(device_id, crypto.passphrase_mark(passphrase[0] if passphrase else b""))
         payload = {"device_id": device_id, **self._wrapped_keys(device_id, agree_public, kem_public)}
         answer["box"] = crypto.b64e(crypto.seal(resp_key, json.dumps(payload).encode(), resp_aad))
-        logger.info("sealish: paired device %s (%s, %s)", device_id[:8], clean_name(device_name, 40),
-                    "post-quantum" if pq else "P-256")
+        # The log has the number of profiles named with the code, never their ids, and nothing of the type.
+        named = self.devices.device_profiles(device_id)
+        logger.info("sealish: paired device %s (%s, %s, %s)", device_id[:8], clean_name(device_name, 40),
+                    "post-quantum" if pq else "P-256",
+                    "every profile" if named is None else f"{len(named)} named profile(s)")
         return web.json_response(answer)
 
     def _wrapped_keys(self, device_id: str, agree_public: bytes, kem_public: Optional[bytes] = None) -> dict[str, Any]:
@@ -788,8 +806,10 @@ class Hub:
         return web.json_response({"revoked": True})
 
     async def list_profiles(self, request: web.Request) -> web.Response:
-        """Profiles currently served (Sealish enabled and the gateway running them)."""
-        return web.json_response({"profiles": [a.summary() for a in self._sorted()],
+        """Profiles currently served (Sealish enabled and the gateway running them) that this device is assigned."""
+        mine = request[DEVICE_KEY]["profiles"]  # None: every profile
+        return web.json_response({"profiles": [a.summary() for a in self._sorted()
+                                               if mine is None or a.profile in mine],
                                   "notifications": self.notifier.on})
 
     async def notifications_on(self, request: web.Request) -> web.Response:
@@ -925,6 +945,12 @@ def _old_key() -> web.Response:
     and sends it again)."""
     return _error(409, "old_key", "This was sealed with an encryption key that is no longer used. Fetch the keys "
                                   "(GET /v1/keys) and send it again.")
+
+
+def _unknown_profile() -> web.Response:
+    """The refusal for a profile that is not served here, and, in the same words, for one that the device is not
+    assigned."""
+    return _error(404, "unknown_profile", "No such profile here, or it is not running Sealish.")
 
 
 def _revoked_refusal(device_id: str) -> web.Response:

@@ -24,7 +24,8 @@ flowchart LR
   ML-DSA-87 next to P-256 for pairing, key delivery and signatures. Other phones are refused; a setup setting
   lets them pair with elliptic-curve cryptography alone (ECC, P-256) from the same QR
   ([the two modes](docs/chapters/encryption-and-pairing-protocol.md#the-two-modes)).
-- One listener per Hermes, shared by every served profile; each profile keeps its own chats.
+- One listener per Hermes, shared by every served profile; each profile keeps its own chats. A phone can be
+  [assigned some profiles only](docs/chapters/setup.md#31-profiles-of-a-phone).
 - Sync with no loss while offline, delivery status, typing, approval and question cards, files both ways.
 - A home chat for cron results (`deliver: sealish`) and `hermes send --to sealish`.
 - Optional [notifications through your own ntfy server](docs/chapters/notifications.md): one fixed text, nothing

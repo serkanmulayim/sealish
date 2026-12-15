@@ -790,10 +790,12 @@ async def standalone_send(pconfig, chat_id: str, message: str, *, thread_id: Opt
         ids = await asyncio.to_thread(write)
     except Exception as exc:  # reported to Hermes, which shows it to the caller
         return {"error": f"sealish: {exc}"}
-    if ids:  # no gateway here to see whether a phone is connected: every phone with notifications on is told at once
+    # No gateway here to see whether a phone is connected: every phone with notifications on that is assigned this
+    # profile is told at once.
+    if ids:
         keys = devices_store()
         try:
-            phones, posted, problem = await notifications.post_all(keys)
+            phones, posted, problem = await notifications.post_all(keys, profile_id())
         finally:
             keys.close()
         if posted < phones:

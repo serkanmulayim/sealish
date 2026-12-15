@@ -26,13 +26,16 @@ ROUTES: tuple[Route, ...] = (
     Route("GET", "/v1/health", "health", False, "Sealish's version and the protocols it serves", None, "Health",
           (403, 429)),
     Route("POST", "/v1/pair", "pair", False, "Pairing handshake (sealed boxes; see the encryption and pairing "
-          "protocol). The request box carries the app's capability list; 403 codes: bad_code, bad_passphrase, "
+          "protocol). The request box carries the app's capability list and may carry device_type, what the "
+          "device is; a field Sealish does not know is ignored. 403 codes: bad_code, bad_passphrase, "
           "pq_expected (a capable phone sent a P-256 request), pq_unavailable (this Sealish's Python lacks the "
           "algorithms), pq_required (this Sealish refuses ECC-only phones; the message is a sentence for the user)",
           "PairBoxes", "PairBoxes", (400, 403, 429)),
     Route("GET", "/v1/pq-keys", "pq_keys", False, "Sealish's post-quantum public keys (the app checks them against "
           "the fingerprint in the QR); 404 when this Sealish's Python lacks the algorithms", None, "PqKeys", (403, 404, 429)),
-    Route("GET", "/v1/profiles", "list_profiles", True, "Profiles this Hermes serves", None, "Profiles"),
+    Route("GET", "/v1/profiles", "list_profiles", True, "Profiles this Hermes serves and this device is assigned "
+          "(every served profile, unless the owner assigned the device some profiles only on the Hermes machine)",
+          None, "Profiles"),
     Route("PUT", "/v1/notifications", "notifications_on", True,
           "This phone turns its notifications through ntfy on (experimental): it gets what its ntfy app subscribes "
           "to, the server's address and this phone's own topic. Repeating it returns the same topic. Error code: "
@@ -109,8 +112,11 @@ SCHEMAS: dict[str, Any] = {
                                      "in post-quantum mode (false: its Python lacks the algorithms)"}}),
     "PairBoxes": _obj({"epk": {**_B64, "description": "one-time public key, uncompressed P-256, base64url"},
                        "box": {**_B64, "description": "AES-256-GCM sealed JSON: IV | ciphertext | tag, base64url. "
-                               "Request: the code, the device name, the device's public keys and caps (its "
-                               "capability list: ml-kem-1024, ml-dsa-87; none = P-256 mode). Answer: device_id "
+                               "Request: the code, the device name, the device's public keys, caps (its "
+                               "capability list: ml-kem-1024, ml-dsa-87; none = P-256 mode) and, optional, "
+                               "device_type (what the device is, e.g. Samsung SM-S921B: up to 40 characters of "
+                               "letters, digits, spaces and - _ . , ( ) + /; other characters are left out; a "
+                               "label, no proof). Answer: device_id "
                                "and the KEKs, as in GET /v1/keys"},
                        "pq": _obj({"ct": {**_B64, "description": "ML-KEM-1024 ciphertext: in the request for "
                                           "Sealish's ML-KEM key, in the answer for the app's one-time ML-KEM key"},
@@ -215,7 +221,9 @@ _PARAMS: dict[str, Any] = {
     "TokenNonce": {"name": "X-SSMP-Nonce", "in": "header", "required": False, "schema": _STR,
                    "description": "With X-SSMP-Token: 16 random bytes, base64url, never reused"},
     "profile": {"name": "profile", "in": "path", "required": True, "schema": _STR,
-                "description": "profile id (default = the main profile)"},
+                "description": "profile id (default = the main profile). A profile that the device is not "
+                               "assigned answers 404 unknown_profile on every route, also a sync that is "
+                               "waiting: the same answer as for a profile that is not there"},
     "item_id": {"name": "item_id", "in": "path", "required": True,
                 "schema": {"type": "string", "pattern": "^[A-Za-z0-9_-]{8,64}$"}},
     "cursor": {"name": "cursor", "in": "query", "schema": {"type": "integer", "default": 0},

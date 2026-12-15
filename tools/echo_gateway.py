@@ -135,14 +135,15 @@ def main() -> None:
             sys.exit(f"could not listen on {args.host}:{args.port}")
         print(f"Echo Hermes (Sealish) on https://{args.host}:{adapter.port}  home={home}", flush=True)
         # A new pairing code ends the earlier ones. A test run made its codes before a restart of this gateway,
-        # so the open codes are put back after this start's own code.
+        # so the open codes are put back after this start's own code, each with the profiles it names.
         codes = store.devices_store()
         try:
-            open_codes = [tuple(r) for r in codes._db.execute("SELECT code_hash, expires, attempts FROM pair_codes")]
+            open_codes = [tuple(r) for r in codes._db.execute("SELECT code_hash, expires, attempts, profiles FROM "
+                                                              "pair_codes")]
             manager._cli_commands["sealish"]["handler_fn"](type("Args", (), {"sealish_cmd": "pair"})())
             with codes._lock:
-                codes._db.executemany("INSERT OR IGNORE INTO pair_codes (code_hash, expires, attempts) "
-                                      "VALUES (?, ?, ?)", open_codes)
+                codes._db.executemany("INSERT OR IGNORE INTO pair_codes (code_hash, expires, attempts, profiles) "
+                                      "VALUES (?, ?, ?, ?)", open_codes)
                 codes._db.commit()
         finally:
             codes.close()

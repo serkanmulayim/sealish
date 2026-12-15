@@ -27,7 +27,11 @@ Hermes, profile or model is needed.
    (git-ignored) at the commit in `tests/hermes-agent.pin`, the version the tests are known to pass with.
 2. Prepares Hermes's isolated test environment (`setup-hermes.sh --runtime-only --test-environment`). The first run
    downloads Hermes's pinned Python and libraries; later runs are quick.
-3. Runs `tests/test_sealish.py` and `tests/notifications/` with Hermes's test runner (`scripts/run_tests.sh`).
+3. Runs `tests/test_sealish.py`, `tests/test_devices.py` and `tests/notifications/` with Hermes's test runner
+   (`scripts/run_tests.sh`).
+
+`tests/test_devices.py` holds the tests of [the device's type](encryption-and-pairing-protocol.md#the-devices-type)
+and of [the profiles of a phone](setup.md#31-profiles-of-a-phone).
 
 `tests/notifications/` holds the tests of the [notifications through ntfy](notifications.md). Most of them start the
 real ntfy program (never a stand-in for the server) and are skipped when this machine has none with a server in it.

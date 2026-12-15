@@ -32,6 +32,8 @@ UPLOAD_WAIT_S = 3600  # an upload whose conversation never got a message is dele
 REVOKE_MIN_CHARS = 6  # `revoke` needs at least this many characters of a device id
 CODE_ALPHABET = "ABCDEFGHJKMNPQRSTVWXYZ23456789"  # no 0/O, 1/I/L, U: easy to read and type
 TITLE_LEN = 60  # conversation title = first characters of its first message
+DEVICE_TYPE_LEN = 40  # longest device type kept (what a device says it is, at pairing)
+DEVICE_TYPE_MARKS = " -_.,()+/"  # kept in a device type besides letters and digits
 KEY_LOCK_FILE = "keys.lock"  # lock file for sealing and for retiring KEKs (deployment folder; see KeyUse)
 PASSPHRASE_FILE = "passphrase.json"  # pairing passphrase salt and derived key (deployment folder)
 
@@ -40,11 +42,11 @@ _DEPLOYMENT_SCHEMA = """
 CREATE TABLE IF NOT EXISTS devices (
     id TEXT PRIMARY KEY, name TEXT NOT NULL, created REAL NOT NULL, last_seen REAL,
     revoked INTEGER NOT NULL DEFAULT 0, agree_public BLOB, sign_public BLOB, kem_public BLOB, dsa_public BLOB,
-    caps TEXT NOT NULL DEFAULT '', device_secret BLOB, proved TEXT);
+    caps TEXT NOT NULL DEFAULT '', device_secret BLOB, proved TEXT, device_type BLOB, profiles TEXT);
 CREATE TABLE IF NOT EXISTS nonces (
     nonce TEXT PRIMARY KEY, expires REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS pair_codes (
-    code_hash TEXT PRIMARY KEY, expires REAL NOT NULL, attempts INTEGER NOT NULL DEFAULT 0);
+    code_hash TEXT PRIMARY KEY, expires REAL NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, profiles TEXT);
 CREATE TABLE IF NOT EXISTS notify_topics (
     device_id TEXT PRIMARY KEY, topic TEXT NOT NULL UNIQUE, client TEXT NOT NULL DEFAULT '',
     platform TEXT NOT NULL DEFAULT '', created REAL NOT NULL);
@@ -107,6 +109,28 @@ def clean_name(name: str, limit: int = 80) -> str:
     return " ".join(kept.split())[:limit] or "device"
 
 
+def clean_device_type(given: Any) -> str:
+    """A device's type as kept and shown: letters, digits, spaces and ``DEVICE_TYPE_MARKS``, cut to
+    ``DEVICE_TYPE_LEN`` characters, trimmed; "" for no type. Every other character is left out, so nothing a
+    device sends can steer the terminal that lists it."""
+    if not isinstance(given, str):
+        return ""
+    kept = [ch for ch in given if ch.isalnum() or ch in DEVICE_TYPE_MARKS]
+    return "".join(kept[:DEVICE_TYPE_LEN]).strip()
+
+
+def _profile_list(text: Optional[str]) -> Optional[list[str]]:
+    """A stored list of profile ids (JSON text) as a list; None (no entry) means every profile. A text that
+    cannot be read is an empty list: the device reaches no profile, never more than it was assigned."""
+    if text is None:
+        return None
+    try:
+        found = json.loads(text)
+    except ValueError:
+        return []
+    return [str(item) for item in found] if isinstance(found, list) else []
+
+
 def normalize_code(code: str) -> str:
     """Upper-case code without separators or spaces."""
     return "".join(ch for ch in code.upper() if ch.isalnum())
@@ -161,6 +185,11 @@ def announce_new_key(devices: "Store") -> None:
 def _device_secret_aad(device_id: str) -> str:
     """AAD of a device's device secret as it is stored."""
     return f"sealish/v1|device-secret|{device_id}"
+
+
+def _device_type_aad(device_id: str) -> str:
+    """AAD of a device's type as it is stored."""
+    return f"sealish/v1|device-type|{device_id}"
 
 
 def devices_store() -> "Store":
@@ -332,6 +361,7 @@ class Store:
         self._db.executescript(_DEPLOYMENT_SCHEMA if deployment else _CHATS_SCHEMA)
         if deployment:
             self._add_device_columns()
+            self._add_columns("pair_codes", (("profiles", "TEXT"),))
         self._drop_empty(_CHATS_TABLES if deployment else _DEPLOYMENT_TABLES)
         path.chmod(0o600)
         # The deployment database owns the keys; a profile database borrows them.
@@ -372,39 +402,51 @@ class Store:
     def _add_device_columns(self) -> None:
         """Add the post-quantum columns to a devices table from before them (its devices stay P-256 devices), and
         the columns of the device secret and of the passphrase a device proved (a device from before them has no
-        device secret: its calls are refused until it pairs again)."""
-        columns = {r["name"] for r in self._db.execute("PRAGMA table_info(devices)")}
-        for name, kind in (("kem_public", "BLOB"), ("dsa_public", "BLOB"), ("caps", "TEXT NOT NULL DEFAULT ''"),
-                           ("device_secret", "BLOB"), ("proved", "TEXT")):
+        device secret: its calls are refused until it pairs again), and the columns of a device's type and of its
+        profiles (a device from before them has no type and reaches every profile, as before)."""
+        self._add_columns("devices", (("kem_public", "BLOB"), ("dsa_public", "BLOB"),
+                                      ("caps", "TEXT NOT NULL DEFAULT ''"), ("device_secret", "BLOB"),
+                                      ("proved", "TEXT"), ("device_type", "BLOB"), ("profiles", "TEXT")))
+
+    def _add_columns(self, table: str, wanted: tuple[tuple[str, str], ...]) -> None:
+        """Add the columns (name, SQL type) that a table from an earlier Sealish does not have."""
+        columns = {r["name"] for r in self._db.execute(f"PRAGMA table_info({table})")}
+        for name, kind in wanted:
             if name not in columns:
                 try:
-                    self._db.execute(f"ALTER TABLE devices ADD COLUMN {name} {kind}")
+                    self._db.execute(f"ALTER TABLE {table} ADD COLUMN {name} {kind}")
                 except sqlite3.OperationalError:  # another process (gateway or CLI) added it at the same moment
                     pass
 
     # -- pairing and devices -----------------------------------------------------
 
-    def new_pair_code(self) -> str:
+    def new_pair_code(self, profiles: Optional[list[str]] = None) -> str:
         """Create a single-use pairing code (XXXX-XXXX, about 39 bits) and store only its hash; it ends every
-        earlier code, so a QR that someone else saw stops working when a new one is shown."""
+        earlier code, so a QR that someone else saw stops working when a new one is shown. ``profiles``: the
+        profiles the device that pairs with it is assigned; None: every profile."""
         raw = "".join(secrets.choice(CODE_ALPHABET) for _ in range(8))
         with self._lock:
             self._db.execute("DELETE FROM pair_codes")
-            self._db.execute("INSERT INTO pair_codes (code_hash, expires) VALUES (?, ?)",
-                             (sha256_hex(raw), time.time() + PAIR_CODE_TTL_S))
+            # The list is kept with the code, so a pairing can never get the list of another code.
+            self._db.execute("INSERT INTO pair_codes (code_hash, expires, profiles) VALUES (?, ?, ?)",
+                             (sha256_hex(raw), time.time() + PAIR_CODE_TTL_S,
+                              None if profiles is None else json.dumps(profiles)))
         return f"{raw[:4]}-{raw[4:]}"
 
     def redeem_pair_code(self, code: str, device_name: str) -> Optional[str]:
-        """Use a code: on success delete it and return the new device's id; None if invalid or expired."""
+        """Use a code: on success delete it and return the new device's id; None if invalid or expired. The new
+        device is assigned the profiles named with the code (none named: every profile)."""
         code_hash = sha256_hex(normalize_code(code))
         with self._lock:
-            row = self._db.execute("SELECT expires FROM pair_codes WHERE code_hash = ?", (code_hash,)).fetchone()
+            row = self._db.execute("SELECT expires, profiles FROM pair_codes WHERE code_hash = ?",
+                                   (code_hash,)).fetchone()
             if row is None or row["expires"] < time.time():
                 return None
             self._db.execute("DELETE FROM pair_codes WHERE code_hash = ?", (code_hash,))
             device_id = uuid.uuid4().hex
-            self._db.execute("INSERT INTO devices (id, name, created) VALUES (?, ?, ?)",
-                             (device_id, clean_name(device_name), time.time()))
+            # In the same write as the entry: the device's first call finds what it is assigned.
+            self._db.execute("INSERT INTO devices (id, name, created, profiles) VALUES (?, ?, ?, ?)",
+                             (device_id, clean_name(device_name), time.time(), row["profiles"]))
         return device_id
 
     def count_failed_guess(self) -> None:
@@ -430,6 +472,42 @@ class Store:
             self._db.execute("UPDATE devices SET device_secret = ? WHERE id = ?",
                              (self.keyring.wrap(secret, _device_secret_aad(device_id)), device_id))
 
+    def set_device_type(self, device_id: str, kind: str) -> None:
+        """Keep the type a device gave at pairing (already cleaned, ``clean_device_type``), sealed with the master
+        key like the device secret; an empty one is kept as no type."""
+        sealed = self.keyring.wrap(kind.encode(), _device_type_aad(device_id)) if kind else None
+        with self._lock:
+            self._db.execute("UPDATE devices SET device_type = ? WHERE id = ?", (sealed, device_id))
+
+    def device_type(self, device_id: str) -> str:
+        """The type a device gave at pairing; "" when it gave none (or the stored one does not open). Only the
+        listing reads it: no call of an app does."""
+        row = self._db.execute("SELECT device_type FROM devices WHERE id = ?", (device_id,)).fetchone()
+        if row is None or not row["device_type"]:
+            return ""
+        try:
+            return self.keyring.unwrap(bytes(row["device_type"]), _device_type_aad(device_id)).decode()
+        except (crypto.CryptoError, ValueError):
+            return ""
+
+    def device_profiles(self, device_id: str) -> Optional[list[str]]:
+        """The profiles a device is assigned, by id; None: every profile, also one added later (what a device
+        has unless a list was set). An empty list: no profile."""
+        row = self._db.execute("SELECT profiles FROM devices WHERE id = ?", (device_id,)).fetchone()
+        return _profile_list(row["profiles"]) if row else None
+
+    def set_device_profiles(self, device_id: str, profiles: Optional[list[str]]) -> bool:
+        """Assign a device its profiles (None: every profile again); False when no device has this id. Counts
+        from the device's next call: the gateway reads the entry at every call."""
+        with self._lock:
+            return self._db.execute("UPDATE devices SET profiles = ? WHERE id = ?",
+                                    (None if profiles is None else json.dumps(profiles), device_id)).rowcount > 0
+
+    def assigned(self, device_id: str, profile: str) -> bool:
+        """Whether a device may use a profile: it has every profile, or this one is in its list."""
+        profiles = self.device_profiles(device_id)
+        return profiles is None or profile in profiles
+
     def set_proved(self, device_id: str, mark: str) -> None:
         """Record the passphrase a device proved, by pairing or by a valid call, as its mark
         (``crypto.passphrase_mark``)."""
@@ -438,12 +516,13 @@ class Store:
 
     def device(self, device_id: str) -> Optional[dict[str, Any]]:
         """A paired device {id, name, revoked, agree_public, sign_public, kem_public, dsa_public, pq,
-        device_secret, proved}, or None (unknown, or pairing not finished). ``pq``: it paired in post-quantum mode
-        (both extra keys are set). ``device_secret``: None for a device from before device secrets, or one whose
-        stored secret does not open. ``proved``: the mark of the passphrase it last proved, or None."""
+        device_secret, proved, profiles}, or None (unknown, or pairing not finished). ``pq``: it paired in
+        post-quantum mode (both extra keys are set). ``device_secret``: None for a device from before device
+        secrets, or one whose stored secret does not open. ``proved``: the mark of the passphrase it last proved,
+        or None. ``profiles``: the ids of the profiles it is assigned, or None for every profile."""
         row = self._db.execute("SELECT id, name, revoked, agree_public, sign_public, kem_public, dsa_public, "
-                               "device_secret, proved FROM devices WHERE id = ? AND sign_public IS NOT NULL",
-                               (device_id,)).fetchone()
+                               "device_secret, proved, profiles FROM devices WHERE id = ? AND sign_public IS NOT "
+                               "NULL", (device_id,)).fetchone()
         if row is None:
             return None
         kem, dsa, device_secret = row["kem_public"], row["dsa_public"], None
@@ -454,7 +533,8 @@ class Store:
                 pass
         return {**dict(row), "revoked": bool(row["revoked"]), "agree_public": bytes(row["agree_public"]),
                 "sign_public": bytes(row["sign_public"]), "kem_public": bytes(kem) if kem else None,
-                "dsa_public": bytes(dsa) if dsa else None, "pq": bool(kem and dsa), "device_secret": device_secret}
+                "dsa_public": bytes(dsa) if dsa else None, "pq": bool(kem and dsa), "device_secret": device_secret,
+                "profiles": _profile_list(row["profiles"])}
 
     def mark_seen(self, device_id: str) -> None:
         """Remember when a device last made a valid call."""
@@ -477,11 +557,13 @@ class Store:
 
     def devices(self) -> list[dict[str, Any]]:
         """All devices, newest first; ``pq``: paired in post-quantum mode; ``caps``: the capabilities it listed
-        when pairing; ``paired``: its pairing finished (it has keys)."""
-        rows = self._db.execute("SELECT id, name, created, last_seen, revoked, caps, kem_public IS NOT NULL AND "
-                                "dsa_public IS NOT NULL AS pq, sign_public IS NOT NULL AS paired FROM devices "
-                                "ORDER BY created DESC")
-        return [{**dict(r), "pq": bool(r["pq"]), "paired": bool(r["paired"])} for r in rows]
+        when pairing; ``paired``: its pairing finished (it has keys); ``profiles``: the ids of the profiles it is
+        assigned, or None for every profile. The type is not here: it is sealed (``device_type``)."""
+        rows = self._db.execute("SELECT id, name, created, last_seen, revoked, caps, profiles, kem_public IS NOT "
+                                "NULL AND dsa_public IS NOT NULL AS pq, sign_public IS NOT NULL AS paired FROM "
+                                "devices ORDER BY created DESC")
+        return [{**dict(r), "pq": bool(r["pq"]), "paired": bool(r["paired"]),
+                 "profiles": _profile_list(r["profiles"])} for r in rows]
 
     def ecc_only_devices(self) -> list[dict[str, Any]]:
         """The paired devices that are not revoked and use P-256 only (no post-quantum keys), newest first."""
@@ -527,10 +609,11 @@ class Store:
             return self._db.execute("DELETE FROM notify_topics WHERE device_id = ?", (device_id,)).rowcount > 0
 
     def notify_topics(self) -> list[dict[str, Any]]:
-        """The topics of every device that is paired and not revoked: [{device_id, topic, client, platform}]."""
-        rows = self._db.execute("SELECT t.device_id, t.topic, t.client, t.platform FROM notify_topics t JOIN devices d "
-                                "ON d.id = t.device_id WHERE d.revoked = 0 ORDER BY t.created")
-        return [dict(r) for r in rows]
+        """The topics of every device that is paired and not revoked: [{device_id, topic, client, platform,
+        profiles}]. ``profiles``: the ids of the profiles the device is assigned, or None for every profile."""
+        rows = self._db.execute("SELECT t.device_id, t.topic, t.client, t.platform, d.profiles FROM notify_topics t "
+                                "JOIN devices d ON d.id = t.device_id WHERE d.revoked = 0 ORDER BY t.created")
+        return [{**dict(r), "profiles": _profile_list(r["profiles"])} for r in rows]
 
     # -- conversations and messages ----------------------------------------------
 

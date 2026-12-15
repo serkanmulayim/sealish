@@ -251,6 +251,86 @@ def test_a_phone_is_judged_per_profile(env, monkeypatch, capsys, ntfy_program):
     asyncio.run(flow())
 
 
+def test_a_phone_is_told_nothing_of_a_profile_it_is_not_assigned(env, monkeypatch, capsys, ntfy_program):
+    """A message in a profile notifies only the phones that are assigned it, from the gateway and from `hermes send`
+    in another process; an assignment made in the terminal counts for the next message."""
+    registry, manager, _ = env
+    settings = turn_on(manager, ntfy_program)
+    main = _adapter(registry, monkeypatch, [])
+    from gateway.config import PlatformConfig
+    factory = registry.get("sealish").adapter_factory  # taken while HERMES_HOME is the main home
+    home = Path(os.environ["HERMES_HOME"])
+    work_home = home / "profiles" / "work"
+    work_home.mkdir(parents=True)
+    monkeypatch.setenv("HERMES_HOME", str(work_home))
+    monkeypatch.setenv("SEALISH_NAME", "Work")
+    work = factory(PlatformConfig(enabled=True, extra={"port": "0"}))
+
+    async def nothing(event):
+        """Stand-in for the gateway's message handling in the work profile."""
+
+    monkeypatch.setattr(work, "handle_message", nothing)
+    monkeypatch.setenv("HERMES_HOME", str(home))
+    send = registry.get("sealish").standalone_sender_fn  # taken while HERMES_HOME is the main home
+
+    async def from_cron(profile_home: Path, conv: str) -> None:
+        """`hermes send` in a profile, from another process than the gateway."""
+        monkeypatch.setenv("HERMES_HOME", str(profile_home))
+        try:
+            assert (await send(None, conv, "from cron"))["success"]
+        finally:
+            monkeypatch.setenv("HERMES_HOME", str(home))
+
+    async def flow():
+        await _connect(main)
+        assert await work.connect()
+        try:
+            async with _client(main) as http_a, _client(main) as http_b:
+                phone_a = await _paired(http_a, main, _pair_code(manager, capsys), "phone A")
+                _cli(manager, sealish_cmd="pair", profiles=["default"])
+                text = next(l.strip() for l in capsys.readouterr().out.splitlines() if l.strip().startswith("ssmp1."))
+                phone_b = await _paired(http_b, main, text, "phone B")  # assigned the main profile only
+                await ready(main)
+                a, b = await _on(http_a), await _on(http_b)
+
+                async def held() -> tuple[int, int]:
+                    """How many notifications each phone's topic holds after the grace time has passed."""
+                    await asyncio.sleep(GRACE + 0.5)
+                    return len(await messages(settings.url, a["topic"])), len(await messages(settings.url, b["topic"]))
+
+                # A message in the work profile: only the phone that is assigned it is told.
+                conv = uuid.uuid4().hex
+                assert (await work.send(conv, "in the work profile")).success
+                assert await held() == (1, 0)
+                # `hermes send` in the work profile cannot see who is connected, and still leaves that phone out.
+                await from_cron(work_home, conv)
+                assert await held() == (2, 0)
+                # A message in the profile it is assigned: phone B is told (phone A was told and has not asked).
+                main_conv = uuid.uuid4().hex
+                assert (await main.send(main_conv, "in the main profile")).success
+                assert await held() == (2, 1)
+                await from_cron(home, main_conv)
+                assert await held() == (3, 2)
+                # The profile is taken from phone A in the terminal: the next message there tells it nothing.
+                _cli(manager, sealish_cmd="assign", device_id=phone_a.device_id, profiles=["default"], all=False)
+                assert (await phone_a.http.get("/v1/p/work/sync")).status_code == 404
+                await phone_a.sync("default")  # it asked for news: a message of a profile it has would notify it
+                assert (await work.send(conv, "after the profile was taken")).success
+                await from_cron(work_home, conv)
+                assert await held() == (3, 2)
+                # Every profile given to phone B: the next message in the work profile tells it.
+                _cli(manager, sealish_cmd="assign", device_id=phone_b.device_id, profiles=[], all=True)
+                await phone_b.sync("default")
+                assert (await work.send(conv, "after phone B got every profile")).success
+                assert await held() == (3, 3)
+                assert _shown(await messages(settings.url, b["topic"]))[-1] == SEALWING
+        finally:
+            await work.disconnect()
+            await main.disconnect()
+
+    asyncio.run(flow())
+
+
 def test_iphones_turn_the_wake_up_on_and_off(env, monkeypatch, capsys, ntfy_program):
     """The first iPhone that turns its switch on makes Sealish restart ntfy with the wake-up; the last one leaving
     (switch off, or revoked) takes it away again. What goes to the wake-up server is a message id and a hash of the

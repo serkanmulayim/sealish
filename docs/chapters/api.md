@@ -17,7 +17,12 @@
 - JSON over HTTPS. Keys, encryption, pairing and request signing are described in
   [Encryption and pairing](encryption-and-pairing-protocol.md).
 - One server = one Hermes deployment with any number of **profiles**; each profile's requests are under
-  `/v1/p/<profile>/` (`default` = the main profile).
+  `/v1/p/<profile>/` (`default` = the main profile). Paired devices are server-wide: one pairing covers every
+  profile, unless Sealish **assigns** the device some profiles only
+  ([profiles of a phone](setup.md#31-profiles-of-a-phone)). Such a device gets these alone from
+  `GET /v1/profiles`, and every request of another profile gets `404 unknown_profile`, also a `sync` that is
+  waiting (within seconds): the same answer as for a profile that is not there. The owner changes the assignment
+  on the Hermes machine, at any time; no request does. An app treats the answer as it treats a removed profile.
 - **Conversation**: a chat; its id is chosen by the app (8-64 characters `[A-Za-z0-9_-]`) and becomes the
   Hermes chat id. Message and file ids are chosen the same way by whoever creates them.
 - **Protocol version**: an integer. The app sends the one it speaks as `X-SSMP-Protocol: <n>` on every request
@@ -42,7 +47,7 @@ what post-quantum mode adds is listed under it.
 | `GET /v1/pq-keys` | no | – | `{kem, dsa}`: Sealish's ML-KEM-1024 and ML-DSA-87 public keys, base64url; the app checks them against the fingerprint in the QR ([pairing](encryption-and-pairing-protocol.md#steps-in-post-quantum-mode)). `404 pq_unavailable` when this Sealish's Python lacks the algorithms |
 | `POST /v1/pair` | no | `{epk, box}` ([pairing](encryption-and-pairing-protocol.md#4-pairing)) | `{epk, box}` |
 | `GET /v1/keys` | yes | – | `{current, epk, keys:[{id, key}]}` ([key delivery](encryption-and-pairing-protocol.md#5-key-delivery)): every KEK Sealish hands out. After a [relock](revoke-rotate-relock.md#4-relock) older KEKs are no longer listed; the app keeps the ones it has for its cache |
-| `GET /v1/profiles` | yes | – | `{profiles:[{id, name, voice}], notifications}`: `voice` true when the app may offer voice messages ([setup](setup.md#5-voice-messages)); `notifications` true when this Hermes has [notifications through ntfy](notifications.md) on, for every profile |
+| `GET /v1/profiles` | yes | – | `{profiles:[{id, name, voice}], notifications}`: the served profiles that this device is [assigned](#1-basics); `voice` true when the app may offer voice messages ([setup](setup.md#5-voice-messages)); `notifications` true when this Hermes has [notifications through ntfy](notifications.md) on, for every profile |
 | `DELETE /v1/device` | yes | – | `{revoked: true}`: this device revokes its own entry ([devices](encryption-and-pairing-protocol.md#8-devices)): the entry is refused from then on. Nothing else changes: no new KEK starts and nothing stored is touched. An app calls it for its old entry after it [paired again](encryption-and-pairing-protocol.md#8-devices), and when it forgets a Hermes. It can name no other device |
 | `PUT /v1/notifications` | yes | `{client, platform}`: the app's id in Sealish's fixed list (`sealwing`) and `android` or `ios`; anything else is ignored | `{ntfy: {url, topic}}`: this phone turns its notifications on and gets what its ntfy app subscribes to, the server's HTTPS address and this phone's own topic ([notifications](notifications.md#3-the-phone)). Repeating it returns the same topic. `409 notifications_off` when this Hermes has them off |
 | `DELETE /v1/notifications` | yes | – | `{ntfy: null}`: this phone turns its notifications off; Sealish forgets its topic and posts nothing to it |
@@ -72,7 +77,8 @@ what post-quantum mode adds is listed under it.
 | Every signed request and its response | the header `X-SSMP-Signature-PQ` ([signatures](encryption-and-pairing-protocol.md#signatures-in-post-quantum-mode)) |
 
 The pairing box can list what the app supports, `caps: ["ml-kem-1024", "ml-dsa-87"]`
-([capabilities](encryption-and-pairing-protocol.md#capabilities)); no list means P-256 mode.
+([capabilities](encryption-and-pairing-protocol.md#capabilities)); no list means P-256 mode. In both modes it can
+say what the device is, `device_type` ([the device's type](encryption-and-pairing-protocol.md#the-devices-type)).
 
 **Pages.** The two lists are paged by position, not by number: `before` is the last id of the previous page (for
 messages, the oldest message the app has), `limit` defaults to 50, and `more: true` means older items exist.

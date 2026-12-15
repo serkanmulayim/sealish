@@ -2119,7 +2119,7 @@ def test_each_database_has_only_its_own_tables(tmp_path, env):
     old.mkdir()
     db = sqlite3.connect(old / "chats.db")
     db.executescript(store_mod._DEPLOYMENT_SCHEMA + store_mod._CHATS_SCHEMA)
-    db.execute("INSERT INTO pair_codes VALUES ('h', 1.0, 0)")
+    db.execute("INSERT INTO pair_codes (code_hash, expires, attempts) VALUES ('h', 1.0, 0)")
     db.commit()
     db.close()
     store_mod.Store(old / "chats.db", keyring=None).close()

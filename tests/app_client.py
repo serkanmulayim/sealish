@@ -93,12 +93,14 @@ class App:
 
     async def pair(self, text: str, device_name: str = "device", code: Optional[str] = None,
                    passphrase: Optional[str] = None, force_classic: bool = False,
-                   swap_keys: Optional[Any] = None, tamper: Optional[Any] = None):
+                   swap_keys: Optional[Any] = None, tamper: Optional[Any] = None,
+                   device_type: Any = None, extra: Optional[dict[str, Any]] = None):
         """Run the pairing handshake; on success keep the device id and KEKs and sign every later call.
         ``passphrase``: typed by the user when the QR asks for one. Post-quantum mode when the QR offers it and
         the app lists both capabilities. ``force_classic``: a P-256 request anyway (a downgrade attempt).
         ``swap_keys``: a function that changes the downloaded post-quantum keys, ``tamper``: one that changes the
-        pairing request before it is sent (an attacker on the path).
+        pairing request before it is sent (an attacker on the path). ``device_type``: what the device says it is
+        (optional in the request box; None sends none). ``extra``: more fields for the request box (a newer app).
         Returns the httpx response."""
         data = self.parse(text)
         psk = self.c.passphrase_key(passphrase, data["s"]) if passphrase is not None and data["s"] else b""
@@ -117,6 +119,9 @@ class App:
                   "sign_key": self.c.b64e(self.c.public_bytes(self.sign_key))}
         if self.caps is not None:
             fields["caps"] = list(self.caps)
+        if device_type is not None:
+            fields["device_type"] = device_type
+        fields.update(extra or {})
         pq = data["q"] is not None and self.pq_capable() and not force_classic
         if pq:
             # Sealish's post-quantum keys are downloaded and must hash to the fingerprint from the QR; nothing is

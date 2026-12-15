@@ -1,4 +1,4 @@
-"""`hermes sealish …`: enable or disable a profile, pair phones, list and revoke devices, rotate keys.
+"""`hermes sealish …`: enable or disable a profile, pair phones, list, assign and revoke devices, rotate keys.
 
 Settings live in two places: deployment-wide (listen address and port, the address apps use) in
 ``<main HERMES_HOME>/plugin-data/sealish/config.json``, shared by every profile; and per profile only whether
@@ -14,6 +14,7 @@ import asyncio
 import concurrent.futures
 import getpass
 import ipaddress
+import logging
 import re
 import importlib.util
 import os
@@ -27,8 +28,10 @@ from typing import Callable, Optional
 from . import crypto, qr
 from .notifications import commands as notifications
 from .store import (DEFAULT_HOME_NAME, HOME_ENV, HOME_NAME_ENV, VOICE_ENV, PAIR_CODE_TTL_S, REVOKE_MIN_CHARS, Store,
-                    clean_name, deployment_dir, devices_store, load_passphrase, load_shared_config, profile_id,
-                    announce_new_key, relock_all, save_passphrase, save_shared_config, stt_ready)
+                    clean_device_type, clean_name, deployment_dir, devices_store, load_passphrase, load_shared_config,
+                    profile_id, announce_new_key, relock_all, save_passphrase, save_shared_config, stt_ready)
+
+logger = logging.getLogger(__name__)  # Hermes writes it to agent.log for every `hermes` command
 
 DEFAULT_PORT = 8790  # same default as the adapter
 DEFAULT_HOST = "127.0.0.1"  # loopback only; a tunnel or proxy exposes it
@@ -76,8 +79,11 @@ def setup(parser: argparse.ArgumentParser) -> None:
     d.add_argument("profile", nargs="?", default=None,
                    help="Another profile to disable and unlink (run from the main profile)")
     sub.add_parser("status", help="Show the shared settings and whether this profile is enabled")
-    sub.add_parser("pair", help=f"Show a pairing QR and text for a new phone (all Sealish profiles; valid "
-                                f"{PAIR_CODE_TTL_S // 60} minutes, single use)")
+    p = sub.add_parser("pair", help=f"Show a pairing QR and text for a new phone (all Sealish profiles; valid "
+                                    f"{PAIR_CODE_TTL_S // 60} minutes, single use)")
+    p.add_argument("--profile", dest="profiles", action="append", default=None, metavar="ID",
+                   help="A profile the phone is assigned, by id; give it once per profile. The phone reaches these "
+                        "and no other. Without it the phone reaches every profile. `assign` changes it later")
     pp = sub.add_parser("passphrase", help="Set or change the pairing passphrase (asked in the app when a phone pairs)")
     pp.add_argument("--remove", action="store_true", help="Pair without a passphrase from now on")
     h = sub.add_parser("home", help="The home chat of this profile: cron results (deliver: sealish) and "
@@ -94,7 +100,15 @@ def setup(parser: argparse.ArgumentParser) -> None:
                    help="Turn them on or off, or send one notification to every phone now (leave out to show the "
                         "state)")
     n.add_argument("--program", default=None, help="Path of the ntfy program, when it is not on PATH")
-    sub.add_parser("devices", help="List paired devices")
+    sub.add_parser("devices", help="List paired devices: id, name, mode, state, and below it the type the device "
+                                   "gave and the profiles it is assigned")
+    a = sub.add_parser("assign", help="Assign a paired device its profiles: it reaches these and no other, from its "
+                                      "next request")
+    a.add_argument("device_id", help="Device id, or at least its first 6 characters when they fit one device only "
+                                     "(see the devices command)")
+    a.add_argument("profiles", nargs="*", metavar="profile", help="The ids of the profiles")
+    a.add_argument("--all", action="store_true",
+                   help="Every profile, also the ones added later: what a device has unless profiles were named")
     r = sub.add_parser("revoke", help="Revoke a paired device: its entry stops working; no encryption key changes")
     r.add_argument("device_id", help="Device id, or at least its first 6 characters when they fit one device only "
                                      "(see the devices command)")
@@ -377,15 +391,49 @@ def keys_line() -> str:
             f"({_cmd()} rotate-keys --relock encrypts those again and deletes the older keys)")
 
 
-def print_pair_code(store: Store) -> str:
+def known_profiles(ids: list[str]) -> list[str]:
+    """The ids as given, without repeats, after checking that each is a profile of this Hermes; exits at the
+    first one that is not."""
+    existing = [name for name, _ in _profiles()]
+    known: list[str] = []
+    for item in ids:
+        if item not in existing:
+            # Cleaned: the id is typed by the owner, but it is printed, and only a profile's id is safe to print.
+            raise SystemExit(f"sealish: no profile has the id '{clean_name(item, 64)}' (see `hermes profile list`; "
+                             "the main profile is 'default')")
+        if item not in known:
+            known.append(item)
+    return known
+
+
+def not_served_note(ids: list[str]) -> Optional[str]:
+    """A line that names the given profiles Sealish does not serve (not enabled in them), or None."""
+    served = {name for name, on in _profiles() if on}
+    missing = [item for item in ids if item not in served]
+    if not missing:
+        return None
+    return (f"Sealish is not enabled in: {', '.join(missing)}. The device reaches a profile once it is served "
+            f"({_cmd()} setup <profile>).")
+
+
+def profiles_shown(profiles: Optional[list[str]]) -> str:
+    """A device's assignment for the listing: every profile, none, or the ids."""
+    if profiles is None:
+        return "every profile"
+    # Cleaned: the stored ids were checked when they were set, but a line of the listing never trusts the store.
+    return ", ".join(clean_name(item, 64) for item in profiles) or "none"
+
+
+def print_pair_code(store: Store, profiles: Optional[list[str]] = None) -> str:
     """Create a pairing code, print its QR and pairing text; returns the code ("" when no phone could pair with
-    it: none is made then)."""
+    it: none is made then). ``profiles``: the ids of the profiles the phone that pairs with the code is assigned
+    (checked by the caller, ``known_profiles``); None or empty: every profile."""
     shared = load_shared_config() or {}
     allowed = shared.get("allow_ecc_only_phones", False)
     if not allowed and not crypto.pq_available():
         print("  " + NOBODY_PAIRS.format(cmd=_cmd()))
         return ""
-    code = store.new_pair_code()
+    code = store.new_pair_code(profiles or None)
     passphrase = load_passphrase()
     text = crypto.pairing_text(shared.get("app_address", ""), code, store.keyring.public,
                                store.keyring.tls_fingerprint, crypto.QR_TLS_PROXY if shared.get("tls_proxy") else 0,
@@ -394,8 +442,15 @@ def print_pair_code(store: Store) -> str:
     print()
     print(qr.terminal(text))
     print(f"  Scan this in your Sealish app, or paste the text:\n\n  {text}\n")
-    print(f"  Valid for {PAIR_CODE_TTL_S // 60} minutes, single use; earlier codes no longer work. Pairs with every "
-          "Sealish profile of this Hermes.")
+    print(f"  Valid for {PAIR_CODE_TTL_S // 60} minutes, single use; earlier codes no longer work.")
+    if profiles:
+        print(f"  The paired phone is assigned: {', '.join(profiles)}. It reaches no other profile "
+              f"(change it: {_cmd()} assign).")
+        if not_served_note(profiles):
+            print("  " + not_served_note(profiles))
+    else:
+        print(f"  Pairs with every Sealish profile of this Hermes ({_cmd()} pair --profile <id> or {_cmd()} assign "
+              "names the ones a phone may reach).")
     if passphrase:
         print("  The app asks for the pairing passphrase.")
     if not allowed:
@@ -413,6 +468,39 @@ def print_pair_code(store: Store) -> str:
               f"`{_cmd()} setup --app-address <host:port>`.")
     print()
     return code
+
+
+def assign(store: Store, wanted: str, profiles: list[str], every: bool) -> None:
+    """`assign <device> <profile>…` and `assign <device> --all`: set the profiles of one paired device that is not
+    revoked, named by enough of its id. Exits without a change when the profiles, the device or the form of the
+    command are refused."""
+    if every == bool(profiles):
+        raise SystemExit("sealish: name the profiles the device is assigned, or give --all for every profile "
+                         "(not both)")
+    named = known_profiles(profiles)
+    wanted = wanted.strip()
+    if len(wanted) < REVOKE_MIN_CHARS:
+        raise SystemExit(f"sealish: give at least the first {REVOKE_MIN_CHARS} characters of the device id (see: "
+                         f"{_cmd()} devices)")
+    matching = [d for d in store.devices() if d["paired"] and d["id"].startswith(wanted)]
+    found = [d for d in matching if not d["revoked"]]
+    if not found:
+        raise SystemExit("sealish: that device is revoked; a revoked device is assigned nothing" if matching
+                         else "sealish: no paired device with that id")
+    if len(found) > 1:
+        raise SystemExit(f"sealish: {len(found)} devices start with that; give more characters of the id")
+    device_id, name = found[0]["id"], clean_name(found[0]["name"])
+    store.set_device_profiles(device_id, None if every else named)
+    if every:
+        logger.info("sealish: device %s is assigned every profile", device_id[:8])
+        print(f"The device {device_id[:12]} ({name}) reaches every profile again.")
+        return
+    # The log has the device and the number of profiles, never their ids.
+    logger.info("sealish: device %s is assigned %d profile(s)", device_id[:8], len(named))
+    print(f"The device {device_id[:12]} ({name}) is assigned: {', '.join(named)}. Every other profile refuses it "
+          "from its next request.")
+    if not_served_note(named):
+        print(not_served_note(named))
 
 
 def _ago(ts) -> str:
@@ -917,7 +1005,12 @@ def handle(args: argparse.Namespace) -> None:
     store = devices_store()  # devices, codes and keys are shared by all profiles of this Hermes
     try:
         if args.sealish_cmd == "pair":
-            print_pair_code(store)
+            # Checked before a code is made: a code for a profile that is not there would pair a phone that
+            # sees nothing.
+            print_pair_code(store, known_profiles(getattr(args, "profiles", None) or []))
+        elif args.sealish_cmd == "assign":
+            assign(store, str(args.device_id), list(getattr(args, "profiles", None) or []),
+                   bool(getattr(args, "all", False)))
         elif args.sealish_cmd == "devices":
             rows = store.devices()
             if not rows:
@@ -927,6 +1020,9 @@ def handle(args: argparse.Namespace) -> None:
                 # Cleaned here too: a name stored before names were cleaned at pairing.
                 print(f"  {d['id'][:12]}  {clean_name(d['name']):<24}  {'post-quantum' if d['pq'] else 'P-256':<12}  "
                       f"{state}")
+                # The type is what the device said about itself (a label, no proof); cleaned here too.
+                kind = clean_device_type(store.device_type(d["id"])) or "not given"
+                print(f"      type: {kind}; profiles: {profiles_shown(d['profiles'])}")
             for line in ecc_only_warning(store):
                 print(line)
         elif args.sealish_cmd == "revoke":

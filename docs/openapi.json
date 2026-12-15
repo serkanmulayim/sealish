@@ -68,7 +68,7 @@
     "/v1/pair": {
       "post": {
         "operationId": "pair",
-        "summary": "Pairing handshake (sealed boxes; see the encryption and pairing protocol). The request box carries the app's capability list; 403 codes: bad_code, bad_passphrase, pq_expected (a capable phone sent a P-256 request), pq_unavailable (this Sealish's Python lacks the algorithms), pq_required (this Sealish refuses ECC-only phones; the message is a sentence for the user)",
+        "summary": "Pairing handshake (sealed boxes; see the encryption and pairing protocol). The request box carries the app's capability list and may carry device_type, what the device is; a field Sealish does not know is ignored. 403 codes: bad_code, bad_passphrase, pq_expected (a capable phone sent a P-256 request), pq_unavailable (this Sealish's Python lacks the algorithms), pq_required (this Sealish refuses ECC-only phones; the message is a sentence for the user)",
         "parameters": [
           {
             "$ref": "#/components/parameters/Protocol"
@@ -242,7 +242,7 @@
     "/v1/profiles": {
       "get": {
         "operationId": "list_profiles",
-        "summary": "Profiles this Hermes serves",
+        "summary": "Profiles this Hermes serves and this device is assigned (every served profile, unless the owner assigned the device some profiles only on the Hermes machine)",
         "parameters": [
           {
             "$ref": "#/components/parameters/Protocol"
@@ -2368,7 +2368,7 @@
           },
           "box": {
             "type": "string",
-            "description": "AES-256-GCM sealed JSON: IV | ciphertext | tag, base64url. Request: the code, the device name, the device's public keys and caps (its capability list: ml-kem-1024, ml-dsa-87; none = P-256 mode). Answer: device_id and the KEKs, as in GET /v1/keys"
+            "description": "AES-256-GCM sealed JSON: IV | ciphertext | tag, base64url. Request: the code, the device name, the device's public keys, caps (its capability list: ml-kem-1024, ml-dsa-87; none = P-256 mode) and, optional, device_type (what the device is, e.g. Samsung SM-S921B: up to 40 characters of letters, digits, spaces and - _ . , ( ) + /; other characters are left out; a label, no proof). Answer: device_id and the KEKs, as in GET /v1/keys"
           },
           "pq": {
             "type": "object",
@@ -3036,7 +3036,7 @@
         "schema": {
           "type": "string"
         },
-        "description": "profile id (default = the main profile)"
+        "description": "profile id (default = the main profile). A profile that the device is not assigned answers 404 unknown_profile on every route, also a sync that is waiting: the same answer as for a profile that is not there"
       },
       "item_id": {
         "name": "item_id",

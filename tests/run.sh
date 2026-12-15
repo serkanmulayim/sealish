@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Runs Sealish's tests inside Hermes: finds or downloads hermes-agent at the pinned commit, prepares its test
-# environment, then runs tests/test_sealish.py and tests/notifications with Hermes's own test runner.
+# environment, then runs tests/test_sealish.py, tests/test_devices.py and tests/notifications with Hermes's own
+# test runner.
 #
 #   tests/run.sh                                  # uses $HERMES_AGENT_DIR, ../hermes-agent, or downloads it
 #   HERMES_AGENT_DIR=/path/to/hermes-agent tests/run.sh
@@ -44,4 +45,5 @@ cd "$AGENT"
 ./setup-hermes.sh --runtime-only --test-environment
 # No model is called, so no API keys are passed to the tests.
 OPENROUTER_API_KEY="" OPENAI_API_KEY="" NOUS_API_KEY="" ANTHROPIC_API_KEY="" \
-    scripts/run_tests.sh "$SEALISH/tests/test_sealish.py" "$SEALISH/tests/notifications"
+    scripts/run_tests.sh "$SEALISH/tests/test_sealish.py" "$SEALISH/tests/test_devices.py" \
+    "$SEALISH/tests/notifications"

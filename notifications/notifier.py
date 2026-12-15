@@ -8,6 +8,7 @@ Rules:
 - A message from any served profile is posted to a phone's topic unless that phone asked that profile for news
   within the grace time after the message (it is connected and shows the message itself).
 - One notification per phone until that phone asks for news again.
+- A phone is told nothing of a profile it is not assigned (``profiles`` of its topic row; None: every profile).
 - Hermes's restart notices send none (the adapter does not report them here).
 """
 
@@ -50,14 +51,21 @@ async def publish(url: str, topic: str, client_id: str, password: str) -> tuple[
         return False, f"the ntfy server did not answer ({type(exc).__name__})"
 
 
-async def post_all(devices: Any) -> tuple[int, int, str]:
+def reaches(row: dict[str, Any], profile: str) -> bool:
+    """Whether the phone of a topic row is assigned a profile: it has every profile, or this one is in its list."""
+    profiles = row.get("profiles")
+    return profiles is None or profile in profiles
+
+
+async def post_all(devices: Any, profile: Optional[str] = None) -> tuple[int, int, str]:
     """Post to every phone's topic at once (`hermes send`, cron and the test command run outside the gateway and
-    cannot see which phone is connected): (phones, posted, the last problem). Never raises."""
+    cannot see which phone is connected): (phones, posted, the last problem). Never raises. ``profile``: the
+    profile the message is in; phones that are not assigned it are left out (None, the test command: every phone)."""
     settings = cfg.load()
     if not settings.enabled or settings.problem:
         return 0, 0, ""
     try:
-        rows = devices.notify_topics()
+        rows = [row for row in devices.notify_topics() if profile is None or reaches(row, profile)]
         password = cfg.secret()
     except Exception as exc:
         return 0, 0, f"{type(exc).__name__}: {exc}"
@@ -156,6 +164,8 @@ class Notifier:
             password = cfg.secret()
             for row in rows:
                 device_id = row["device_id"]
+                if not reaches(row, profile):  # read now: an assignment made in the terminal counts at once
+                    continue
                 if device_id in self._notified or self._asked.get((device_id, profile), 0.0) >= since:
                     continue
                 self._notified.add(device_id)

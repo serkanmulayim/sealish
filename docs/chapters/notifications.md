@@ -52,11 +52,13 @@ sequenceDiagram
   app. Nothing from a chat, a profile or a device is in it. An app Sealish does not know gets `Hermes`,
   `You have new messages`, no tap link.
 - **One topic per phone** (`sealish-` and 12 random characters), for every profile Sealish serves.
+- **Only its profiles:** a phone is told nothing of a profile it is
+  [not assigned](setup.md#31-profiles-of-a-phone).
 - **A connected phone gets none:** it asks Sealish for news right after every message.
 - **One at a time:** after a notification, the next one for that phone is sent only after it asked Sealish for news.
 - **Not for notices:** "Hermes is restarting" and "Gateway online" send none.
-- `hermes send` and cron jobs that run outside the gateway notify every phone at once (they cannot see which phone
-  is connected).
+- `hermes send` and cron jobs that run outside the gateway notify every phone that is assigned the profile at
+  once (they cannot see which phone is connected).
 
 Why ntfy, and what it sees: [optional dependencies](optional-dependencies.md#3-ntfy).
 
