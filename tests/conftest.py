@@ -15,9 +15,11 @@ def pytest_configure(config):
 @pytest.fixture(autouse=True)
 def sealish_is_stopped_after_each_test():
     """Fail a test that leaves Sealish's listener running, after stopping it so later tests start clean."""
+    import sys
+    sys.modules.pop("_sealish_keyfile", None)  # keyfile.HOLDER_MODULE: no test starts with an opened key file
     yield
     import asyncio
-    import sys
+    sys.modules.pop("_sealish_keyfile", None)
     holder = sys.modules.get("_sealish_hub")  # server.HUB_MODULE: where the running listener is published
     hub = getattr(holder, "hub", None)
     if hub is None:

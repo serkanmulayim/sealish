@@ -2,6 +2,16 @@
 
 
 def interactive_setup() -> None:
+    """Sealish's step of the wizard. A refusal of the key file (a wrong PIN, none given) ends the step with the
+    refusal's fixed text, and the wizard goes on."""
+    from . import keyfile
+    try:
+        _interactive_setup()
+    except keyfile.KeyFileError as exc:
+        print(f"  Sealish: {exc.message}")
+
+
+def _interactive_setup() -> None:
     """Enable Sealish for this profile; set the shared address and port only the first time (or on request)."""
     from hermes_cli.gateway_setup_wizard import confirm_reconfigure, print_setup_header, save_env_values
     from hermes_cli.setup import prompt, prompt_yes_no

@@ -5,7 +5,8 @@
 - [1. Why a second encryption layer](#1-why-a-second-encryption-layer)
 - [2. What is protected](#2-what-is-protected)
 - [3. Keys](#3-keys)
-- [4. Out of scope](#4-out-of-scope)
+- [4. The key file](#4-the-key-file)
+- [5. Out of scope](#5-out-of-scope)
 
 ## 1. Why a second encryption layer
 
@@ -54,7 +55,7 @@ Threats are grouped by where the attacker is. Each row: the threat, the protecti
 | Holds a copy of Sealish's folder | [2.4](#24-holding-a-copy-of-sealishs-folder) |
 | Reaches the API (a stranger, or a paired device) | [2.5](#25-on-the-api) |
 | Can break elliptic-curve cryptography (ECC), now or later | [2.6](#26-an-attacker-who-can-break-elliptic-curve-cryptography) |
-| Controls a model Hermes uses (language, speech-to-text, text-to-speech), or what Hermes's tools may do | Not covered: [out of scope](#4-out-of-scope) |
+| Controls a model Hermes uses (language, speech-to-text, text-to-speech), or what Hermes's tools may do | Not covered: [out of scope](#5-out-of-scope) |
 
 ### 2.1 On the network path
 
@@ -88,8 +89,10 @@ Threats are grouped by where the attacker is. Each row: the threat, the protecti
 
 | Threat | Protection | Detail |
 |---|---|---|
-| A copy of the databases and files without `master.key` | Content is stored encrypted; KEKs are sealed with the master key; devices are stored as public keys only | [Keys](#3-keys) |
-| A copy of the whole folder, key files included | Only the file permissions (mode 0600) and the machine itself: the keys are in the folder, every KEK ever used among them, so the copy also opens recorded traffic and older copies of the data. Hermes also keeps its own plain copy on the same machine. This risk is accepted | [Where it ends](#1-why-a-second-encryption-layer) |
+| A copy of the databases and files without the key file | Content is stored encrypted; KEKs are sealed with the master key; devices are stored as public keys only | [Keys](#3-keys) |
+| A copy of the whole folder, key files included, with a [PIN](#4-the-key-file) set | The master key is sealed under the PIN (and the YubiKey, when it is on): without them the copy opens no KEK, so no stored chat, no recorded traffic and no device secret. The other key files are plain ([what the PIN does not protect](#44-what-they-protect-and-what-they-do-not)) | [The key file](#4-the-key-file) |
+| A copy of the whole folder, key files included, without a PIN | Only the file permissions (mode 0600) and the machine itself: the keys are in the folder, every KEK ever used among them, so the copy also opens recorded traffic and older copies of the data | [The key file](#4-the-key-file) |
+| A copy of the Hermes machine's other files | Not protected by Sealish, with or without a PIN: Hermes keeps its own plain copy of the chats on the same machine | [Where it ends](#1-why-a-second-encryption-layer) |
 
 ### 2.5 On the API
 
@@ -163,7 +166,8 @@ created on first use and readable by its owner only (mode 0600):
 
 | File | Holds |
 |---|---|
-| `master.key` | The master key |
+| `master.key` | The master key, plain: an installation without a [PIN](#4-the-key-file) |
+| `master.key.json` | The master key, sealed under the PIN: an installation with a PIN. It replaces `master.key` |
 | `server_key.pem` | The pairing key (P-256) |
 | `server_mlkem.key`, `server_mldsa.key` | Sealish's ML-KEM-1024 and ML-DSA-87 keys |
 | `tls.pem` | The TLS certificate and its key |
@@ -173,7 +177,118 @@ created on first use and readable by its owner only (mode 0600):
 `hermes sealish rotate-keys` starts a new KEK for what comes after; with `--relock` it also seals everything
 stored again and deletes the older KEKs ([revoke, rotate, relock](revoke-rotate-relock.md)).
 
-## 4. Out of scope
+## 4. The key file
+
+The **key file** is the file that holds the master key. The master key seals every KEK, every device secret
+and every device's type, so whoever reads a plain key file opens everything Sealish sealed. A **PIN** seals
+the key file; a **YubiKey** can be its second factor. Both are off unless turned on
+([the commands](setup.md#9-the-pin-of-the-key-file)).
+
+```mermaid
+flowchart LR
+    PIN["PIN"] -- "scrypt" --> PK["PIN key"]
+    Y["YubiKey, slot 9d<br/>(optional)"] -- "ECDH, after its PIN<br/>and a touch" --> PK
+    PK -- "seals (AES-256-GCM)" --> M["Master key<br/>(master.key.json)"]
+    M -- "seals" --> K["KEKs, device secrets,<br/>device types"]
+```
+
+### 4.1 The PIN
+
+| Rule | Detail |
+|---|---|
+| The file | `master.key.json`, mode 0600: a version, the names of its algorithms, the scrypt salt and cost, and the sealed master key. A file of another version, or with an algorithm this Sealish does not know, is refused (`key_file_version`) and left as it is |
+| The PIN's key | scrypt (N = 131072, r = 8, p = 1, a random 16-byte salt) over the PIN. The PIN is 6 or more characters; its NFKC form without surrounding spaces is used |
+| The seal | AES-256-GCM. The file's header (version, algorithms, salt, cost, second factor) is bound to the seal: a file whose header was changed does not open |
+| A change | Setting, changing or removing the PIN seals the same master key again. No KEK, chat, setting or paired phone changes |
+| The plain file | Setting a PIN overwrites `master.key` with zeros and deletes it. Removing the PIN writes it again; the command says so first |
+| A crash | The new file is written beside the old one, opened again, renamed into place, and the folder is written to disk. A stop at any step leaves a key file that opens: with the old PIN or with the new one. A plain copy that a stop left beside the sealed file is deleted at the next opening |
+| Two changes at once | A lock on the folder: the second change is refused (`key_file_busy`) |
+| A wrong PIN | Refused (`bad_pin`); the file is only read. AES-256-GCM does not tell a wrong PIN from changed bytes, so both read as `bad_pin` |
+| In memory | The PIN and the keys derived from it are overwritten after use. The master key stays in the gateway's memory while it runs. None of them is written to a log or into an error message |
+
+### 4.2 The YubiKey
+
+With the YubiKey on, the key that seals the master key is an HKDF-SHA384 of the PIN's key and of an ECDH
+secret. Only the YubiKey computes that secret: with the P-256 key in its PIV slot 9d, after its own PIN and a
+touch. The master key itself is used in Sealish's process, not in the YubiKey.
+
+```mermaid
+sequenceDiagram
+    participant U as Person
+    participant S as Sealish
+    participant Y as YubiKey (PIV, slot 9d)
+    U->>S: a command or a start, the PIN
+    S->>Y: which key, which policy?
+    Y-->>S: P-256 public key, PIN and touch required
+    Note over S: SHA-256 of the public key = the one in the key file?
+    U->>S: the YubiKey's PIN
+    S->>Y: PIN, then the key file's one-time public key
+    U->>Y: touch
+    Y-->>S: ECDH secret
+    Note over S: file key = HKDF-SHA384(scrypt(PIN) + ECDH secret)
+```
+
+| Rule | Detail |
+|---|---|
+| The device's key | Slot 9d (key management), P-256, made with Yubico's `ykman` ([the command](setup.md#10-yubikey)). Sealish reads the key's policy from the device and refuses a key that is used without the PIN or without a touch |
+| In the key file | A one-time P-256 public key, made anew at every change, and the SHA-256 of the YubiKey's public key. The YubiKey's public key itself is not stored |
+| Turning it on | The new key file replaces the old one only after the YubiKey itself opened it |
+| A change | Turning it off, changing the PIN and removing the PIN need the YubiKey once (its PIN, one touch) |
+| A refusal | No YubiKey, more than one, another YubiKey, a wrong YubiKey PIN, a blocked one, no touch in time, a device removed in the middle, a missing library: each has its own message, and the key file is unchanged |
+| The YubiKey's PIN | Three wrong ones block it; the YubiKey counts them. A YubiKey PIN from `SEALISH_YUBIKEY_PIN` is not tried when one try is left |
+
+**A lost or broken YubiKey means the key file cannot be opened.** The same holds after its PIV application is
+reset or its key in slot 9d is replaced. Sealish keeps no copy that opens with the PIN alone. The chats stored
+by Sealish cannot be read any more, and the phones must be paired again
+([removing Sealish's data](setup.md#8-removing-sealish), then a new setup).
+
+**An attacker who can break elliptic-curve cryptography** needs the YubiKey's public key to compute the ECDH
+secret without the device. The key file does not hold it; the YubiKey gives it to anyone who plugs it in, without
+a PIN. With that public key and a copy of the key file, the PIN alone protects the file, as without a YubiKey.
+
+### 4.3 How the gateway gets the PIN
+
+| Start | The PIN |
+|---|---|
+| In a terminal (`hermes gateway run`) | Asked hidden at the start, then the YubiKey's PIN and a touch when the YubiKey is on. Until it is typed, Sealish serves nothing and the rest of Hermes runs; Hermes connects Sealish at its next try (the first after 30 seconds) |
+| As a service | Read from the variable `SEALISH_PIN` in the service's environment; the YubiKey's PIN from `SEALISH_YUBIKEY_PIN` |
+| A `hermes sealish` command that needs the keys, and `hermes send --to sealish` | The same: `SEALISH_PIN` when it is set, else asked in the terminal, else refused |
+
+- **`SEALISH_PIN` in a service's environment:** the key file is then protected only while the machine is off, or
+  against someone who has a copy of the disk without that environment. It is not protected against someone who
+  reads the service's environment: the service's own user, root, and whoever reads the file that holds the
+  variable. A PIN stored in a file on the same disk (a unit file, Hermes's `.env`) protects nothing against a
+  copy of that disk.
+- **With a YubiKey on, every start of the gateway needs a person** for the touch, also a start after a crash or
+  a reboot.
+- **Without the PIN, or with a wrong one, Sealish does not serve:** no listener is started, so no route
+  answers, and the rest of Hermes starts as usual. The log has the fixed word `sealish_locked` with the cause
+  (`pin_required`, `bad_pin`, `key_file_damaged`, `key_file_version`, or a YubiKey's refusal such as
+  `yubikey_missing`). Hermes does not try again; the gateway is started again with the PIN. A wrong PIN never
+  changes the file.
+- Sealish takes `SEALISH_PIN` and `SEALISH_YUBIKEY_PIN` out of its process's environment once read. A program
+  that Hermes starts afterwards, such as a command of the agent, does not inherit them, so a `hermes` command
+  started by the agent cannot open the key file.
+- A gateway that runs while the PIN is set or changed goes on with the master key it has.
+
+### 4.4 What they protect and what they do not
+
+| Protected by the PIN (and the YubiKey) | Why |
+|---|---|
+| Every chat, title and file that Sealish stores (`chats.db`, `blobs`), in every profile | Their KEKs are sealed with the master key |
+| Recorded traffic between an app and Sealish | It opens with the same KEKs |
+| Each paired device's secret, from which its [request key](encryption-and-pairing-protocol.md#the-request-mac) is made, and the type it gave | Sealed with the master key |
+
+| Not protected | Why |
+|---|---|
+| Hermes's own files: its session files, `.env`, memory, media cache and logs | Hermes writes them plain, and Sealish cannot seal them. They hold the same chats in plain text. Only the machine protects them: an encrypted disk, and [a virtual machine of its own](#5-out-of-scope) |
+| `server_key.pem`, `server_mlkem.key`, `server_mldsa.key`, `tls.pem`, `passphrase.json` | Plain files (mode 0600). With them someone can act as this Sealish toward a phone that pairs, and open a pairing request sent to it. They open no stored chat |
+| A copy of Sealish's folder made before the PIN was set | It holds the plain `master.key`, and the master key stays the same. A copy made before a PIN change opens with the old PIN |
+| The plain `master.key` after it was deleted, on storage that keeps old blocks | It is overwritten with zeros and deleted; a solid-state drive or a copy-on-write file system can keep the earlier blocks |
+| A running gateway | The master key and the plain content are in its memory. The service's user and root can read them |
+| A weak PIN against someone with a copy of the key file | The copy can be tried against guesses without limit; scrypt makes each guess cost about 128 MiB of memory. A long PIN is what protects it |
+
+## 5. Out of scope
 
 Sealish protects content between your app and Hermes. It does not cover what happens inside Hermes:
 

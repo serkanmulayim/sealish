@@ -365,7 +365,11 @@ class Store:
         self._drop_empty(_CHATS_TABLES if deployment else _DEPLOYMENT_TABLES)
         path.chmod(0o600)
         # The deployment database owns the keys; a profile database borrows them.
-        self.keyring = crypto.Keyring(path.parent, self._db, self._lock) if deployment else keyring
+        try:
+            self.keyring = crypto.Keyring(path.parent, self._db, self._lock) if deployment else keyring
+        except BaseException:  # the key file did not open (keyfile.KeyFileError): no connection is left behind
+            self._db.close()
+            raise
         if retired and deployment:
             self.keyring.rotate()  # devices paired the old way are revoked: new messages get a new KEK
 

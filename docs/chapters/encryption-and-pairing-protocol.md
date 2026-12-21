@@ -77,7 +77,8 @@ and a 32-byte output. These keys exist in both modes. "Held by Sealish" means a 
 | **KEK** (key encryption key) | 256-bit random key | Sealish (sealed with the master key) and every paired app | Wraps DEKs. The newest is used for new items; the older ones stay for the stored items until a [relock](revoke-rotate-relock.md#4-relock) deletes them ([rotation](#7-key-rotation)); each has a 16-hex-character id |
 | **DEK** (data encryption key) | 256-bit random key, one per message or title | Inside each envelope, wrapped with a KEK | Encrypts one message body or title |
 | **File key** | 256-bit random key, one per file | Inside the encrypted message that announces the file | Encrypts one file |
-| **Master key** | 256-bit random key | Sealish only (`master.key`); it is never sent anywhere | Seals the KEKs stored in `deployment.db` |
+| **Master key** | 256-bit random key | Sealish only: the plain file `master.key`, or with a [PIN](security.md#4-the-key-file) sealed in `master.key.json`; it is never sent anywhere | Seals the KEKs, the device secrets and the device types stored in `deployment.db` |
+| **PIN key** | 256-bit key derived from the PIN with scrypt, when a PIN is set; with a YubiKey on, an HKDF-SHA384 of it and of an ECDH secret that the YubiKey computes | Nobody: derived at each opening and overwritten after it | Seals the master key in `master.key.json` ([the key file](security.md#4-the-key-file)) |
 | **TLS certificate** | Self-signed certificate with a P-256 key | Sealish (`tls.pem`); the SHA-256 of the certificate is `t` in the QR | HTTPS for every request ([overview](#1-overview)) |
 | **Request key** `r` | 256-bit key derived at pairing, one per app | Sealish (sealed with its master key, in the devices table) and the app | Key of the MAC of every signed request and response ([the request MAC](#the-request-mac)) |
 | **Passphrase key** `p` | 256-bit key derived from the pairing passphrase, when one is set | Sealish (`passphrase.json`, with its salt); the app derives it at pairing and does not keep it | Mixed into the pairing keys; the token of the unsigned requests ([passphrase](#passphrase)) |
@@ -136,6 +137,9 @@ next to them, never instead of it.
 
 ```mermaid
 flowchart LR
+    PIN["PIN<br/>(optional)"] -- "scrypt" --> PK["PIN key"]
+    YK["YubiKey<br/>(optional second factor)"] -- "ECDH secret" --> PK
+    PK -- "seals at rest" --> M
     M["Master key<br/>(Sealish only)"] -- "seals at rest" --> K["KEKs"]
     A["Agreement key, P-256<br/>(app key store)"] -- "receives" --> K
     AK["Device ML-KEM key<br/>(post-quantum mode)"] -- "receives, together with<br/>the agreement key" --> K

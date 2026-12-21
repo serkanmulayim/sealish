@@ -46,4 +46,4 @@ cd "$AGENT"
 # No model is called, so no API keys are passed to the tests.
 OPENROUTER_API_KEY="" OPENAI_API_KEY="" NOUS_API_KEY="" ANTHROPIC_API_KEY="" \
     scripts/run_tests.sh "$SEALISH/tests/test_sealish.py" "$SEALISH/tests/test_devices.py" \
-    "$SEALISH/tests/notifications"
+    "$SEALISH/tests/test_keyfile.py" "$SEALISH/tests/notifications"

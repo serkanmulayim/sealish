@@ -33,10 +33,10 @@ try:  # aiohttp comes with Hermes's [messaging] extra; without it the CLI still 
     from .server import HUB_MODULE, HUB_VERSION, Hub, ProfileApi, set_shared_hub, shared_hub
 except ImportError:
     Hub = ProfileApi = None  # checked by check_requirements()
-from . import crypto
+from . import crypto, keyfile
 from .notifications import notifier as notifications
-from .store import (CHATS_DB, DEFAULT_HOME_NAME, HOME_ENV, HOME_NAME_ENV, VOICE_ENV, Store, data_dir, devices_store,
-                    load_shared_config, profile_id, stt_ready)
+from .store import (CHATS_DB, DEFAULT_HOME_NAME, HOME_ENV, HOME_NAME_ENV, VOICE_ENV, Store, data_dir, deployment_dir,
+                    devices_store, load_shared_config, profile_id, stt_ready)
 
 logger = logging.getLogger(__name__)
 
@@ -254,6 +254,8 @@ class SealishAdapter(BasePlatformAdapter):
         """Open this profile's store, join (or start) the gateway's shared listener, deliver leftovers."""
         self._loop = asyncio.get_running_loop()
         self._context = contextvars.copy_context()  # this profile's scope: the hub runs our work inside it
+        if not await self._open_key_file():
+            return False
         self._keys = devices_store()
         self._store = Store(self._data / CHATS_DB, keyring=self._keys.keyring)
         self._server = ProfileApi(self._profile, self._store, self._name, self._schedule_delivery, _command_list,
@@ -290,6 +292,26 @@ class SealishAdapter(BasePlatformAdapter):
         for message in self._store.undelivered():
             await self._schedule_delivery(message)
         self._retry_task = self._loop.create_task(self._retry_session_deletes(), context=self._context.copy())
+        return True
+
+    async def _open_key_file(self) -> bool:
+        """Open the key file before anything is served: with a PIN set, the PIN comes from ``SEALISH_PIN`` or
+        from the person at the terminal (and the YubiKey). False: this profile is not served. A refusal is final
+        for this gateway (Hermes does not try again, so a wrong YubiKey PIN uses one try); while a person is
+        still awaited, Hermes tries again."""
+        try:
+            await keyfile.unlock_for_gateway(deployment_dir())
+        except keyfile.Pending:
+            logger.warning("[%s] sealish_waiting_for_pin: the key file is not opened yet (the PIN, or the "
+                           "YubiKey's touch, is awaited at the terminal); Sealish serves nothing until then",
+                           self.name)
+            return False
+        except keyfile.KeyFileError as exc:
+            # The fixed word and the refusal's own fixed text: never a PIN, a key or a library's error text.
+            logger.error("[%s] %s cause=%s: %s Sealish serves nothing; the rest of Hermes runs. Start the "
+                         "gateway again with the PIN.", self.name, keyfile.LOCKED_WORD, exc.code, exc.message)
+            self._set_fatal_error(keyfile.LOCKED_WORD, f"{exc.code}: {exc.message}", retryable=False)
+            return False
         return True
 
     def _abort(self) -> bool:
@@ -788,6 +810,8 @@ async def standalone_send(pconfig, chat_id: str, message: str, *, thread_id: Opt
             keys.close()
     try:
         ids = await asyncio.to_thread(write)
+    except keyfile.KeyFileError as exc:  # the key file did not open: its fixed word and text
+        return {"error": f"sealish: {keyfile.LOCKED_WORD} ({exc.code}): {exc.message}"}
     except Exception as exc:  # reported to Hermes, which shows it to the caller
         return {"error": f"sealish: {exc}"}
     # No gateway here to see whether a phone is connected: every phone with notifications on that is assigned this

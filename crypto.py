@@ -653,7 +653,10 @@ class Keyring:
                 self._db.execute("ALTER TABLE keks ADD COLUMN retired REAL")
             except sqlite3.OperationalError:  # another process (gateway or CLI) added it at the same moment
                 pass
-        self._master = self._secret_file("master.key", lambda: new_key())  # wraps KEKs and device keys
+        from . import keyfile  # here, not at the top: keyfile imports this module
+        # Wraps KEKs and device keys. Plain on disk without a PIN, else opened with the PIN (KeyFileError when
+        # it cannot be opened: nothing below runs, and no key is made in its place).
+        self._master = keyfile.master_key(folder)
         pem = self._secret_file("server_key.pem", lambda: ec.generate_private_key(ec.SECP256R1()).private_bytes(
             serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
         self.static = serialization.load_pem_private_key(pem, None)  # pairing key; its public half is in the QR
