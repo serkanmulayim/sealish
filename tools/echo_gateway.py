@@ -6,6 +6,10 @@ card or "choose" for a multiple-choice card. Run it with a Python that has
 Hermes and aiohttp, from a hermes-agent checkout:
 
     python ../sealish/tools/echo_gateway.py --port 8790 [--home /tmp/sealish-echo]
+
+Sealish serves nothing without the PIN of its key file. This gateway takes it from SEALISH_PIN, else it uses the
+fixed test PIN below, and sets it in a new home. Another process that opens the same home (one that makes pairing
+codes, for example) needs the same PIN in SEALISH_PIN.
 """
 
 import argparse
@@ -19,6 +23,7 @@ import uuid
 from pathlib import Path
 
 PLUGIN_DIR = Path(__file__).resolve().parents[1]  # the plugin package (repo root)
+ECHO_PIN = "sealish-echo-PIN"  # the key file's PIN where SEALISH_PIN is not set: this home holds test data only
 
 
 def main() -> None:
@@ -65,6 +70,13 @@ def main() -> None:
 
     # Sealish's store module, whatever name the loader gave the package.
     store = next(m for m in list(sys.modules.values()) if hasattr(m, "devices_store") and hasattr(m, "Store"))
+    # The key file: made under the PIN in a new home, as `hermes sealish setup` does, else opened with it at connect.
+    pin = os.environ.pop("SEALISH_PIN", "") or ECHO_PIN
+    if store.keyfile.state(store.deployment_dir()) == "none":
+        os.environ["SEALISH_NEW_PIN"] = pin
+        store.keyfile.create(store.deployment_dir(), store.keyfile.new_pin)
+    else:
+        os.environ["SEALISH_PIN"] = pin
     if args.ecc_only_phones:
         shared = store.load_shared_config() or {}
         store.save_shared_config(shared.get("host", args.host), int(shared.get("port", args.port)),
@@ -134,6 +146,7 @@ def main() -> None:
         if not await adapter.connect():
             sys.exit(f"could not listen on {args.host}:{args.port}")
         print(f"Echo Hermes (Sealish) on https://{args.host}:{adapter.port}  home={home}", flush=True)
+        print(f"Key file PIN (test data): {pin}  (other processes that open this home: SEALISH_PIN={pin})", flush=True)
         # A new pairing code ends the earlier ones. A test run made its codes before a restart of this gateway,
         # so the open codes are put back after this start's own code, each with the profiles it names.
         codes = store.devices_store()

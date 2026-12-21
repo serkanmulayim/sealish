@@ -56,6 +56,9 @@ async def _wait_for(predicate, timeout: float = 5.0) -> None:
         await asyncio.sleep(0.05)
 
 
+TEST_PIN = "korrekt-PIN-41"  # the PIN of the key file in every test's Hermes home
+
+
 @pytest.fixture
 def env(monkeypatch, tmp_path):
     """Hermes home with Sealish loaded and enabled (port 0 = any free port)."""
@@ -64,6 +67,13 @@ def env(monkeypatch, tmp_path):
     saved: dict = {}
     import hermes_cli.gateway_setup_wizard as wizard
     monkeypatch.setattr(wizard, "save_env_values", lambda **v: saved.update(v))
+    # Setup makes the key file under a PIN, at a low scrypt cost. The opened key stays in this process, so the
+    # test's commands and adapters ask for no PIN (a test that plays a new process gives SEALISH_PIN).
+    keyfile = sys.modules[manager._cli_commands["sealish"]["handler_fn"].__module__].keyfile
+    monkeypatch.setattr(keyfile, "SCRYPT_N", 2 ** 10)
+    monkeypatch.setattr(keyfile, "in_terminal", lambda: False)  # no test reads the real terminal
+    monkeypatch.delenv(keyfile.PIN_ENV, raising=False)
+    monkeypatch.setenv(keyfile.NEW_PIN_ENV, TEST_PIN)
     # ECC-only phones are allowed here (refused by default): most tests pair the P-256 reference client.
     _cli(manager, sealish_cmd="setup", port=None, host=None, name="Test Hermes", yes=False, app_address=None,
          ecc_only_phones=True)
@@ -72,6 +82,12 @@ def env(monkeypatch, tmp_path):
         monkeypatch.setenv(key, value)
     # Adapters in these tests pass port 0 (any free port): 8790 may be in use on a dev machine.
     return registry, manager, tmp_path
+
+
+def _key_file(store_mod, folder) -> None:
+    """A key file for a folder that a test makes by hand (setup makes the one of the Hermes home). Called before
+    the folder's database exists: no key is made for data that is there already."""
+    store_mod.keyfile.create(folder, lambda old: bytearray(TEST_PIN.encode()))
 
 
 def _adapter(registry, monkeypatch, received: list):
@@ -196,7 +212,7 @@ def test_secret_files_are_private_from_the_start(env, monkeypatch, capsys):
     registry, manager, tmp_path = env
     adapter = _adapter(registry, monkeypatch, [])
     package = type(adapter).__module__.rsplit(".", 1)[0]
-    store, crypto = sys.modules[package + ".store"], sys.modules[package + ".crypto"]
+    store, keyfile = sys.modules[package + ".store"], sys.modules[package + ".keyfile"]
     modes: list[tuple[str, int]] = []  # (file name, mode asked for) of every file created
     real_open = os.open
 
@@ -210,23 +226,28 @@ def test_secret_files_are_private_from_the_start(env, monkeypatch, capsys):
     monkeypatch.setattr(os, "open", recording_open)
     try:
         folder = store.deployment_dir()
-        for name in ("master.key", "server_key.pem", "deployment.db"):
+        for name in ("master.key.json", "keyfile.lock", "server_key.pem", "deployment.db"):
             (folder / name).unlink(missing_ok=True)
+        keyfile.forget()
+        monkeypatch.setenv(keyfile.NEW_PIN_ENV, TEST_PIN)
+        keyfile.create(folder, keyfile.new_pin)
         store.save_passphrase("correct horse battery")
         store.save_shared_config("127.0.0.1", 1)
         devices = store.devices_store()
         chats = store.chats_store(devices.keyring)
         chats.put_blob("c" * 12, "f" * 12, b"sealed bytes")
-        made = [folder / n for n in ("master.key", "server_key.pem", "deployment.db", "config.json",
+        made = [folder / n for n in ("master.key.json", "keyfile.lock", "server_key.pem", "deployment.db", "config.json",
                                       store.PASSPHRASE_FILE)] + [chats.path, chats.files_dir / ("f" * 12)]
         assert all(p.stat().st_mode & 0o777 == 0o600 for p in made), [oct(p.stat().st_mode) for p in made]
         assert modes and all(mode == 0o600 for _, mode in modes), modes
         assert not [p.name for p in folder.iterdir() if p.name.startswith(".")]  # no temporary file is left
         # A key file that others can read (e.g. restored from a backup) is set back when it is read.
-        (folder / "master.key").chmod(0o644)
+        (folder / "master.key.json").chmod(0o644)
         devices.close()
+        keyfile.forget()  # a new process: the key file is read again
+        monkeypatch.setenv(keyfile.PIN_ENV, TEST_PIN)
         devices = store.devices_store()
-        assert (folder / "master.key").stat().st_mode & 0o777 == 0o600
+        assert (folder / "master.key.json").stat().st_mode & 0o777 == 0o600
         devices.close()
         chats.close()
     finally:
@@ -1801,6 +1822,7 @@ def test_old_devices_are_retired(tmp_path, env):
     store_mod = sys.modules[next(m for m in sys.modules if m.endswith("sealish.store"))]
     path = tmp_path / "old" / "deployment.db"
     path.parent.mkdir()
+    _key_file(store_mod, path.parent)
     db = sqlite3.connect(path)
     db.execute("CREATE TABLE devices (id TEXT PRIMARY KEY, name TEXT NOT NULL, created REAL NOT NULL, "
                "last_seen REAL, revoked INTEGER NOT NULL DEFAULT 0, device_key BLOB)")
@@ -2104,6 +2126,7 @@ def test_each_database_has_only_its_own_tables(tmp_path, env):
                                                                     "AND name NOT LIKE 'sqlite_%'")}
     shared = tmp_path / "shared"
     shared.mkdir()
+    _key_file(store_mod, shared)
     deployment = store_mod.Store(shared / "deployment.db", deployment=True)
     (tmp_path / "profile").mkdir()
     chats = store_mod.Store(tmp_path / "profile" / "chats.db", keyring=deployment.keyring)

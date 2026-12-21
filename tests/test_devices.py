@@ -16,7 +16,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from app_client import App  # noqa: E402  (the tests folder is not a package)
-from test_sealish import _adapter, _cli, _client, _crypto, _pair_code, _paired, env  # noqa: E402,F401
+from test_sealish import _adapter, _cli, _client, _crypto, _key_file, _pair_code, _paired, env  # noqa: E402,F401
 
 UNKNOWN = {"error": {"code": "unknown_profile", "message": "No such profile here, or it is not running Sealish."}}
 
@@ -465,6 +465,7 @@ def test_a_deployment_from_before_types_and_profiles_keeps_its_devices(tmp_path,
     store = sys.modules[manager._cli_commands["sealish"]["handler_fn"].__module__.rsplit(".", 1)[0] + ".store"]
     path = tmp_path / "older" / "deployment.db"
     path.parent.mkdir()
+    _key_file(store, path.parent)
     db = sqlite3.connect(path)
     db.executescript("""
         CREATE TABLE devices (

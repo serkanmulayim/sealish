@@ -90,9 +90,8 @@ Threats are grouped by where the attacker is. Each row: the threat, the protecti
 | Threat | Protection | Detail |
 |---|---|---|
 | A copy of the databases and files without the key file | Content is stored encrypted; KEKs are sealed with the master key; devices are stored as public keys only | [Keys](#3-keys) |
-| A copy of the whole folder, key files included, with a [PIN](#4-the-key-file) set | The master key is sealed under the PIN: without it the copy opens no KEK, so no stored chat, no recorded traffic and no device secret. The other key files are plain ([what the PIN does not protect](#44-what-it-protects-and-what-it-does-not)) | [The key file](#4-the-key-file) |
-| A copy of the whole folder, key files included, without a PIN | Only the file permissions (mode 0600) and the machine itself: the keys are in the folder, every KEK ever used among them, so the copy also opens recorded traffic and older copies of the data | [Why the PIN exists](#41-why-the-pin-exists) |
-| A copy of the Hermes machine's other files | Not protected by Sealish, with or without a PIN: Hermes keeps its own plain copy of the chats on the same machine | [Where it ends](#1-why-a-second-encryption-layer) |
+| A copy of the whole folder, key files included | The master key is in the folder only sealed under the [PIN](#4-the-key-file): without the PIN the copy opens no KEK, so no stored chat, no recorded traffic and no device secret. The other key files are plain ([what the PIN does not protect](#44-what-it-protects-and-what-it-does-not)) | [The key file](#4-the-key-file) |
+| A copy of the Hermes machine's other files | Not protected by Sealish: Hermes keeps its own plain copy of the chats on the same machine | [Where it ends](#1-why-a-second-encryption-layer) |
 
 ### 2.5 On the API
 
@@ -162,12 +161,11 @@ Every key, its type, who holds it and what it does is in one place:
 [keys](encryption-and-pairing-protocol.md#2-keys), with [where a phone keeps its keys](encryption-and-pairing-protocol.md#keys-on-the-phone).
 
 On the machine that runs Hermes the keys are these files in Sealish's data folder (`plugin-data/sealish`). Each is
-created on first use and readable by its owner only (mode 0600):
+readable by its owner only (mode 0600). The key file is made by setup; the others are created on first use:
 
 | File | Holds |
 |---|---|
-| `master.key` | The master key, plain: an installation without a [PIN](#4-the-key-file) |
-| `master.key.json` | The master key, sealed under the PIN: an installation with a PIN. It replaces `master.key` |
+| `master.key.json` | The master key, sealed under the [PIN](#4-the-key-file). It is the only form the master key has on disk |
 | `server_key.pem` | The pairing key (P-256) |
 | `server_mlkem.key`, `server_mldsa.key` | Sealish's ML-KEM-1024 and ML-DSA-87 keys |
 | `tls.pem` | The TLS certificate and its key |
@@ -180,7 +178,9 @@ stored again and deletes the older KEKs ([revoke, rotate, relock](revoke-rotate-
 ## 4. The key file
 
 The **key file** is the file that holds the master key. The master key seals every KEK, every device secret
-and every device's type. A **PIN** seals the key file. It is off unless turned on
+and every device's type. A **PIN** seals the key file. The PIN is
+required: setup asks for it before anything else, the master key is made in memory and written only sealed, and
+without a PIN Sealish has no master key and serves nothing
 ([the commands](setup.md#9-the-pin-of-the-key-file)).
 
 ```mermaid
@@ -194,16 +194,19 @@ flowchart LR
 
 Everything Sealish stores is encrypted, and every key of that encryption leads to the master key: content is
 sealed with a DEK, the DEK with a KEK, the KEK with the master key
-([keys](encryption-and-pairing-protocol.md#2-keys)). Without a PIN the master key is the plain file
-`master.key`, in the same folder as the data it seals.
+([keys](encryption-and-pairing-protocol.md#2-keys)). The master key is in the same folder as the data it seals.
+The table compares the two ways to keep it there:
 
-| | Without a PIN | With a PIN |
+| | As a plain file | Sealed under the PIN (what Sealish does) |
 |---|---|---|
 | What the disk holds | The master key itself, beside what it seals | The master key sealed. The key that opens it is derived from the PIN at each start and is never written |
 | What protects the master key | The file's permissions (mode 0600). They hold on the running machine only | The seal, which goes with the file: a copy is as closed as the original |
 | A backup, a disk image, a synced folder, a disk taken out of the machine | Carries the key with the data: whoever has the copy opens every stored chat and recorded traffic | Without the PIN it opens no KEK, so no stored chat and no recorded traffic |
 | What the encryption of the stored data protects | Only a copy that leaves the key file out | A copy of the whole folder |
 
+- **Why the PIN cannot be turned off.** A PIN that is set later leaves the plain key in every copy of the
+  folder made before, and in the blocks that a solid-state drive keeps after a file is deleted. A master key
+  that is sealed from the moment it is made was never on the disk in any other form.
 - The PIN is the only protection of the master key at rest. Sealish uses the master key in its own process; no
   hardware holds it.
 - A phone keeps its keys in its key store ([on the phone](encryption-and-pairing-protocol.md#keys-on-the-phone)).
@@ -220,11 +223,15 @@ sealed with a DEK, the DEK with a KEK, the KEK with the master key
 | The file | `master.key.json`, mode 0600: a version, the names of its algorithms, the scrypt salt and cost, and the sealed master key. A file of another version, or with an algorithm this Sealish does not know, is refused (`key_file_version`) and left as it is |
 | The PIN's key | scrypt (N = 131072, r = 8, p = 1, a random 16-byte salt) over the PIN. The PIN is 6 or more characters; its NFKC form without surrounding spaces is used |
 | The seal | AES-256-GCM. The file's header (version, algorithms, salt, cost) is bound to the seal: a file whose header was changed does not open |
-| A change | Setting, changing or removing the PIN seals the same master key again. No KEK, chat, setting or paired phone changes |
-| The plain file | Setting a PIN overwrites `master.key` with zeros and deletes it. Removing the PIN writes it again; the command says so first |
-| A crash | The new file is written beside the old one, opened again, renamed into place, and the folder is written to disk. A stop at any step leaves a key file that opens: with the old PIN or with the new one. A plain copy that a stop left beside the sealed file is deleted at the next opening |
+| The first PIN | Setup (or `hermes sealish pin`) asks for it, makes the master key in memory and writes it only sealed. The PIN cannot be removed |
+| A change | Changing the PIN seals the same master key again. No KEK, chat, setting or paired phone changes |
+| No PIN set | Sealish has no master key and makes none: the commands that need the keys and the gateway refuse (`pin_not_set`) |
+| A folder of a Sealish without a PIN | Its plain `master.key` is not read, converted or deleted. Everything refuses (`key_file_plain`) until [Sealish's data is removed](setup.md#8-removing-sealish) and set up again; the phones pair again |
+| Data without its key file | `deployment.db` is there and `master.key.json` is not: no new key is made, because it would open nothing that is stored (`key_file_missing`). The file is put back from a copy, or the data is removed |
+| A crash | The new file is written beside the old one, opened again, renamed into place, and the folder is written to disk. A stop at any step of a change leaves a key file that opens: with the old PIN or with the new one. A stop while the first PIN is set leaves no key file or one that opens; nothing was sealed with a key that is lost |
 | Two changes at once | A lock on the folder: the second change is refused (`key_file_busy`) |
 | A wrong PIN | Refused (`bad_pin`); the file is only read. AES-256-GCM does not tell a wrong PIN from changed bytes, so both read as `bad_pin` |
+| A failure of the key derivation | Too little memory (scrypt needs about 128 MiB) or a fault of the library: refused (`key_file_failed`) with the kind of the error only, and nothing is changed |
 | In memory | The PIN and the keys derived from it are overwritten after use. The master key stays in the gateway's memory while it runs. None of them is written to a log or into an error message |
 
 ### 4.3 How the gateway gets the PIN
@@ -242,12 +249,13 @@ sealed with a DEK, the DEK with a KEK, the KEK with the master key
   copy of that disk.
 - **Without the PIN, or with a wrong one, Sealish does not serve:** no listener is started, so no route
   answers, and the rest of Hermes starts as usual. The log has the fixed word `sealish_locked` with the cause
-  (`pin_required`, `bad_pin`, `key_file_damaged`, `key_file_version` or `key_file_failed`). Hermes does not try
-  again; the gateway is started again with the PIN. A wrong PIN never changes the file.
+  (`pin_required`, `bad_pin`, `pin_not_set`, `key_file_plain`, `key_file_missing`, `key_file_damaged`,
+  `key_file_version` or `key_file_failed`). Hermes does not try again; the gateway is started again with the
+  PIN. A wrong PIN never changes the file.
 - Sealish takes `SEALISH_PIN` out of its process's environment once read. A program that Hermes starts
   afterwards, such as a command of the agent, does not inherit it, so a `hermes` command started by the agent
   cannot open the key file.
-- A gateway that runs while the PIN is set or changed goes on with the master key it has.
+- A gateway that runs while the PIN is changed goes on with the master key it has.
 
 ### 4.4 What it protects and what it does not
 
@@ -261,8 +269,7 @@ sealed with a DEK, the DEK with a KEK, the KEK with the master key
 |---|---|
 | Hermes's own files: its session files, `.env`, memory, media cache and logs | Hermes writes them plain, and Sealish cannot seal them. They hold the same chats in plain text. Only the machine protects them: an encrypted disk, and [a virtual machine of its own](#5-out-of-scope) |
 | `server_key.pem`, `server_mlkem.key`, `server_mldsa.key`, `tls.pem`, `passphrase.json` | Plain files (mode 0600). With them someone can act as this Sealish toward a phone that pairs, and open a pairing request sent to it. They open no stored chat |
-| A copy of Sealish's folder made before the PIN was set | It holds the plain `master.key`, and the master key stays the same. A copy made before a PIN change opens with the old PIN |
-| The plain `master.key` after it was deleted, on storage that keeps old blocks | It is overwritten with zeros and deleted; a solid-state drive or a copy-on-write file system can keep the earlier blocks |
+| A copy of `master.key.json` made before a PIN change | It opens with the old PIN: the master key stays the same |
 | A running gateway | The master key and the plain content are in its memory. The service's user and root can read them |
 | A weak PIN against someone with a copy of the key file | The copy can be tried against guesses without limit; scrypt makes each guess cost about 128 MiB of memory. A long PIN is what protects it |
 

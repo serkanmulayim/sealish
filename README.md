@@ -24,6 +24,8 @@ flowchart LR
   ML-DSA-87 next to P-256 for pairing, key delivery and signatures. Other phones are refused; a setup setting
   lets them pair with elliptic-curve cryptography alone (ECC, P-256) from the same QR
   ([the two modes](docs/chapters/encryption-and-pairing-protocol.md#the-two-modes)).
+- What Sealish stores is encrypted, and its master key is on disk only sealed under a PIN that setup asks for
+  ([why](docs/chapters/security.md#41-why-the-pin-exists)).
 - One listener per Hermes, shared by every served profile; each profile keeps its own chats. A phone can be
   [assigned some profiles only](docs/chapters/setup.md#31-profiles-of-a-phone).
 - Sync with no loss while offline, delivery status, typing, approval and question cards, files both ways.
@@ -40,7 +42,7 @@ On the Hermes machine:
 
 ```
 hermes plugins install serkanmulayim/sealish     # answer y to enable it
-hermes sealish setup                             # the phone's address and which profiles to serve
+hermes sealish setup                             # the PIN of the key file, the phone's address, the profiles to serve
 hermes gateway restart
 hermes sealish pair                              # QR for your app (one use, 5 minutes)
 ```

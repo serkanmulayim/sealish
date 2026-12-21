@@ -1,9 +1,10 @@
-"""Sealish's key file: the master key on disk, plain or sealed under a PIN.
+"""Sealish's key file: the master key on disk, sealed under a PIN.
 
-Without a PIN the master key is the plain file ``master.key`` (0600). With a PIN it is ``master.key.json``: the
-master key sealed with AES-256-GCM under a key that scrypt derives from the PIN. The file has a version and names
-its algorithms, so each can be replaced. A change of the PIN seals the same master key again: nothing else that
-Sealish stores changes. See docs/chapters/security.md#4-the-key-file.
+The master key is the file ``master.key.json``: sealed with AES-256-GCM under a key that scrypt derives from the
+PIN. It is made in memory and reaches the disk only sealed; Sealish has no master key without a PIN, and serves
+nothing until one is set. The file has a version and names its algorithms, so each can be replaced. A change of
+the PIN seals the same master key again: nothing else that Sealish stores changes. See
+docs/chapters/security.md#4-the-key-file.
 
 Secrets (PIN, derived key, master key during a change) are held in bytearrays and overwritten after use. What
 Python copies on its own (the text typed in the terminal, the result of ``hashlib.scrypt``) cannot be overwritten.
@@ -33,12 +34,13 @@ try:  # file locks of POSIX systems
 except ImportError:  # Windows
     fcntl = None
 
-PLAIN_FILE = "master.key"  # the master key as a plain file (an installation without a PIN)
-SEALED_FILE = "master.key.json"  # the master key sealed under the PIN; while it exists, a PIN is set
+PLAIN_FILE = "master.key"  # the plain master key of a Sealish from before the PIN was required: never read
+DATA_FILE = "deployment.db"  # what the master key seals (store.DEPLOYMENT_DB): with it there, no new key is made
+SEALED_FILE = "master.key.json"  # the master key sealed under the PIN: the only form it has on disk
 NEW_SUFFIX = ".new"  # the next sealed file, beside the old one, until it was opened again
 LOCK_FILE = "keyfile.lock"  # held alone during a change of the key file (empty)
 PIN_ENV = "SEALISH_PIN"  # the PIN, where no person can type it (a service)
-NEW_PIN_ENV = "SEALISH_NEW_PIN"  # the new PIN of `hermes sealish pin`, where no person can type it
+NEW_PIN_ENV = "SEALISH_NEW_PIN"  # the new PIN of `hermes sealish setup` and `pin`, where no person can type it
 PIN_MIN = 6  # shortest PIN accepted, in characters
 VERSION = 1  # version of the key file's format
 KDF_SCRYPT = "scrypt"  # the PIN's key derivation
@@ -273,91 +275,79 @@ def forget() -> None:
     sys.modules.pop(HOLDER_MODULE, None)
 
 
+def _no_key_file(folder: Path) -> KeyFileError:
+    """The refusal of a folder without a sealed key file: an older plain key, stored data whose key file is
+    gone, or no PIN yet."""
+    if (folder / PLAIN_FILE).exists():
+        return KeyFileError("key_file_plain", f"this folder has the plain key file {PLAIN_FILE} of a Sealish "
+                                              "without a PIN, and Sealish does not read it. Remove Sealish's data "
+                                              "(`hermes sealish purge`), set it up again and pair the phones again.")
+    if (folder / DATA_FILE).exists():
+        return KeyFileError("key_file_missing", f"the key file {SEALED_FILE} is missing, and what this folder "
+                                                "stores opens only with it. Put back a copy of it, or remove "
+                                                "Sealish's data (`hermes sealish purge`) and set it up again.")
+    return KeyFileError("pin_not_set", "no PIN is set, and Sealish serves nothing without one. Set it: "
+                                       "`hermes sealish pin`.")
+
+
 def state(folder: Path) -> str:
-    """How the master key is kept: ``none`` (no key yet), ``plain`` or ``pin``. Reads the file's header only;
+    """How the master key is kept: ``pin`` (the sealed file), or why there is none: ``plain`` (an older plain
+    key), ``missing`` (stored data without its key file), ``none`` (no PIN yet). Reads the file's header only;
     refuses a damaged file."""
     try:
         parse((folder / SEALED_FILE).read_bytes())
     except FileNotFoundError:
-        return "plain" if (folder / PLAIN_FILE).exists() else "none"
+        return {"key_file_plain": "plain", "key_file_missing": "missing"}.get(_no_key_file(folder).code, "none")
     return "pin"
 
 
 def unlock(folder: Path, pin: bytearray) -> bytearray:
-    """Open the sealed key file with this PIN; the master key. The file is only read."""
-    return open_sealed((folder / SEALED_FILE).read_bytes(), pin)
-
-
-def _read_plain(folder: Path) -> bytes:
-    """The plain ``master.key``, created on first use (0600); one that others can read is set back to 0600."""
-    path = folder / PLAIN_FILE
-    if not path.exists():
-        # Written under another name and linked into place: the file appears complete or not at all, so a
-        # second process (another profile's plugin copy) never reads a half-written key.
-        temp = folder / f".{PLAIN_FILE}.{secrets.token_hex(8)}"
-        crypto.write_private(temp, crypto.new_key())
-        try:
-            os.link(temp, path)  # fails when the other process was first: its file is used
-        except FileExistsError:
-            pass
-        finally:
-            temp.unlink(missing_ok=True)
-    if path.stat().st_mode & 0o077:
-        path.chmod(0o600)
-    return path.read_bytes()
+    """Open the sealed key file with this PIN; the master key. The file's bytes are only read."""
+    path = folder / SEALED_FILE
+    try:
+        if path.stat().st_mode & 0o077:  # readable by others (e.g. put back from a copy): set back to 0600
+            path.chmod(0o600)
+        raw = path.read_bytes()
+    except FileNotFoundError:
+        raise _no_key_file(folder) from None
+    return open_sealed(raw, pin)
 
 
 def master_key(folder: Path) -> bytes:
-    """The master key of this deployment folder. Without a PIN: the plain file, created on first use. With a
-    PIN: opened once per process, with the PIN from ``SEALISH_PIN`` or the terminal; refused (KeyFileError)
-    when it cannot be opened. Never creates a key while a sealed file is there."""
+    """The master key of this deployment folder: opened once per process, with the PIN from ``SEALISH_PIN`` or
+    the terminal. Refused (KeyFileError) when no PIN is set or the file cannot be opened. Never makes a key:
+    only `create` does."""
     holder, name = _holder(), str(folder.resolve())
-    for _ in range(20):  # a change of the key file between two looks: look again
-        if (folder / SEALED_FILE).exists():
-            with holder.lock:
-                if name in holder.keys:
-                    return holder.keys[name]
-                waiting = holder.unlocks.get(name)
-            if waiting is not None:
-                # The gateway's own unlock is running or was refused: nothing asks the person a second time.
-                if not waiting.done():
-                    raise KeyFileError("pin_required", "the key file is not opened yet: the PIN is awaited.")
-                waiting.result()
-                continue
-            pin = current_pin()
-            try:
-                master = unlock(folder, pin)
-            except FileNotFoundError:  # the PIN was removed in this moment
-                continue
-            finally:
-                wipe(pin)
-            with holder.lock:
-                holder.keys[name] = bytes(master)
-            wipe(master)
-            _drop_leftover_plain(folder)
+    if not (folder / SEALED_FILE).exists():
+        raise _no_key_file(folder)
+    with holder.lock:
+        if name in holder.keys:
             return holder.keys[name]
-        try:
-            master = _read_plain(folder)
-        except FileNotFoundError:  # removed in this moment (a PIN was set)
-            continue
-        # Looked at again after the read: a PIN that is set at this moment puts the sealed file in place before
-        # it overwrites the plain one, so a plain file read while it is overwritten is never used.
-        if not (folder / SEALED_FILE).exists() and len(master) == crypto.KEY_BYTES:
-            # Remembered (and used only once a sealed file is there): a gateway that runs while a PIN is set
-            # goes on with the key it has, also where it opens its store again.
-            with holder.lock:
-                holder.keys[name] = master
-            return master
-        if not (folder / SEALED_FILE).exists():
-            raise KeyFileError("key_file_damaged", f"the key file {PLAIN_FILE} is damaged: it does not hold a key. "
-                                                   "Nothing was changed. Put back a copy of it.")
-    raise KeyFileError("key_file_busy", "the key file is changing; try again.")
+        waiting = holder.unlocks.get(name)
+    if waiting is not None:
+        # The gateway's own unlock is running or was refused: nothing asks the person a second time.
+        if not waiting.done():
+            raise KeyFileError("pin_required", "the key file is not opened yet: the PIN is awaited.")
+        waiting.result()
+        with holder.lock:
+            if name in holder.keys:
+                return holder.keys[name]
+    pin = current_pin()
+    try:
+        master = unlock(folder, pin)
+    finally:
+        wipe(pin)
+    with holder.lock:
+        holder.keys[name] = bytes(master)
+    wipe(master)
+    _drop_leftover_plain(folder)
+    return holder.keys[name]
 
 
 def _drop_leftover_plain(folder: Path) -> None:
-    """Remove a plain copy of the master key left beside the sealed file by a crash while the PIN was set or
-    removed (``master.key``, or the ``master.key.new`` of a removal). Called after the sealed file opened, and
-    done only under the folder's lock: a change that runs now is left alone."""
+    """Remove a plain copy of the master key beside the sealed file (``master.key``, ``master.key.new``): a
+    Sealish from before the PIN was required could leave one when it stopped while a PIN was set or removed.
+    Called after the sealed file opened, and done only under the folder's lock."""
     names = (PLAIN_FILE, PLAIN_FILE + NEW_SUFFIX)
     if not any((folder / name).exists() for name in names):
         return
@@ -375,10 +365,10 @@ def _drop_leftover_plain(folder: Path) -> None:
 
 async def unlock_for_gateway(folder: Path, wait_s: Optional[float] = None) -> None:
     """Open the key file for the gateway: once per process, off the event loop, shared by every profile's
-    adapter. Returns at once without a PIN. Raises KeyFileError when it was refused (remembered: no adapter asks
-    again) and Pending while a person is still awaited."""
+    adapter. Raises KeyFileError when no PIN is set or the file was refused (remembered: no adapter asks again)
+    and Pending while a person is still awaited."""
     if not (folder / SEALED_FILE).exists():
-        return
+        raise _no_key_file(folder)
     holder, name = _holder(), str(folder.resolve())
     with holder.lock:
         if name in holder.keys:
@@ -401,8 +391,6 @@ async def unlock_for_gateway(folder: Path, wait_s: Optional[float] = None) -> No
                     future.set_result(None)
                 except KeyFileError as exc:
                     future.set_exception(exc)
-                except FileNotFoundError:  # the PIN was removed in this moment: nothing to open
-                    future.set_result(None)
                 except Exception as exc:  # never the library's text: it can quote a secret
                     future.set_exception(KeyFileError("key_file_failed", "the key file could not be opened "
                                                                          f"({type(exc).__name__})."))
@@ -416,9 +404,6 @@ async def unlock_for_gateway(folder: Path, wait_s: Optional[float] = None) -> No
         await asyncio.wait_for(asyncio.shield(asyncio.wrap_future(future)), wait_s or UNLOCK_WAIT_S)
     except asyncio.TimeoutError:
         raise Pending() from None
-    with holder.lock:
-        if name not in holder.keys and future.exception() is None:
-            holder.unlocks.pop(name, None)  # the PIN was removed meanwhile: the plain file is read as usual
 
 
 # -- changing the key file --------------------------------------------------------------------------
@@ -499,68 +484,41 @@ def _put_sealed(folder: Path, data: bytes, master: bytearray, check: Callable[[b
     _step("synced")
 
 
-def _current_master(folder: Path, pin: Optional[bytearray]) -> bytearray:
-    """The master key for a change, from the sealed file (with the PIN) or from the plain one."""
-    if (folder / SEALED_FILE).exists():
-        if pin is None:
-            raise KeyFileError("pin_required", "the key file is sealed with a PIN and none was given.")
-        return unlock(folder, pin)
-    raw = (folder / PLAIN_FILE).read_bytes() if (folder / PLAIN_FILE).exists() else _read_plain(folder)
-    if len(raw) != crypto.KEY_BYTES:
-        raise KeyFileError("key_file_damaged", f"the key file {PLAIN_FILE} is damaged: it does not hold a key. "
-                                               "Nothing was changed. Put back a copy of it.")
-    return bytearray(raw)
-
-
-def change(folder: Path, pin: Optional[bytearray], fresh: Callable[[Optional[bytearray]], bytearray]) -> None:
-    """Seal the master key again: set the PIN (``pin`` None: none is set yet) or change it. ``fresh`` gives the
-    new PIN once the old one opened the file. The master key stays the same. Refused, and nothing changed, when
-    anything fails before the new file opened."""
+def create(folder: Path, fresh: Callable[[Optional[bytearray]], bytearray]) -> None:
+    """Make the master key and its key file under a new PIN, which ``fresh`` gives. The key is made in memory
+    and reaches the disk only sealed. Refused where a key file, an older plain key or stored data is there. The
+    key stays opened in this process: the command that set the PIN goes on without asking for it."""
     with _change_lock(folder):
+        if (folder / SEALED_FILE).exists():
+            raise KeyFileError("pin_set", "a PIN is set already. Nothing was changed.")
+        refusal = _no_key_file(folder)
+        if refusal.code != "pin_not_set":
+            raise refusal
         master: Optional[bytearray] = None
         chosen: Optional[bytearray] = None
         try:
-            master = _current_master(folder, pin)
-            _step("old_opened")
-            chosen = fresh(pin)
-            data = seal_master(master, chosen)
-            # The new file is opened from the disk, the way the next start will, before it replaces the old one.
-            _put_sealed(folder, data, master, lambda raw: open_sealed(raw, chosen))
-            if (folder / PLAIN_FILE).exists():  # the PIN was set: the plain key is overwritten, then deleted
-                _wipe_file(folder / PLAIN_FILE)
-                _step("plain_removed")
-                _sync_folder(folder)
+            chosen = fresh(None)
+            master = bytearray(crypto.new_key())
+            # A stop before the rename leaves no key file, and nothing was sealed with the key yet.
+            _put_sealed(folder, seal_master(master, chosen), master, lambda raw: open_sealed(raw, chosen))
+            holder = _holder()
+            with holder.lock:
+                holder.keys[str(folder.resolve())] = bytes(master)
         finally:
             wipe(master, chosen)
 
 
-def remove(folder: Path, pin: bytearray) -> None:
-    """Remove the PIN: the master key becomes the plain file ``master.key`` again. The plain
-    file is in place, complete, before the sealed one is deleted."""
+def change(folder: Path, pin: bytearray, fresh: Callable[[Optional[bytearray]], bytearray]) -> None:
+    """Change the PIN: seal the same master key again under the PIN that ``fresh`` gives once the old one opened
+    the file. Refused, and nothing changed, when anything fails before the new file opened."""
     with _change_lock(folder):
-        if not (folder / SEALED_FILE).exists():
-            raise KeyFileError("no_pin", "no PIN is set. Nothing was changed.")
-        master = unlock(folder, pin)
+        master: Optional[bytearray] = None
+        chosen: Optional[bytearray] = None
         try:
+            master = unlock(folder, pin)
             _step("old_opened")
-            new = folder / (PLAIN_FILE + NEW_SUFFIX)
-            try:
-                _write_synced(new, bytes(master))
-                _step("plain_written")
-                if not hmac.compare_digest(new.read_bytes(), master):
-                    raise KeyFileError("key_file_failed", "the plain key file was not written whole. Nothing "
-                                                          "was changed.")
-                os.replace(new, folder / PLAIN_FILE)
-            except Exception:  # the PIN stays: no plain copy of the key is left under the other name
-                if new.exists():
-                    _wipe_file(new)
-                raise
-            _step("plain_renamed")
-            _sync_folder(folder)
-            # From here both files hold the key. The sealed one still counts (a PIN is set while it exists), so
-            # a crash before the next line leaves the PIN in place and the plain copy is removed at the next open.
-            (folder / SEALED_FILE).unlink()
-            _step("sealed_removed")
-            _sync_folder(folder)
+            chosen = fresh(pin)
+            # The new file is opened from the disk, the way the next start will, before it replaces the old one.
+            _put_sealed(folder, seal_master(master, chosen), master, lambda raw: open_sealed(raw, chosen))
         finally:
-            wipe(master)
+            wipe(master, chosen)

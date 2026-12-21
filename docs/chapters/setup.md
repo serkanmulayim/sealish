@@ -33,7 +33,7 @@ hermes sealish voice [on|off]                    # let the app send voice messag
 hermes sealish ntfy [on|off|test]                # "You have messages" through ntfy, experimental (section 6)
 hermes sealish rotate-keys                       # new encryption key for what comes after; stored messages keep theirs
 hermes sealish rotate-keys --relock              # also encrypt stored messages again and delete the older keys
-hermes sealish pin [--remove]                    # set, change or remove the PIN that seals the key file (section 9)
+hermes sealish pin                               # change the PIN that seals the key file (section 9)
 hermes sealish disable <profile>                 # stop serving one profile
 hermes -p <profile> sealish setup --name <name>  # rename a profile in apps (or long-press it in the app)
 hermes plugins update sealish                    # update for every profile, then: hermes gateway restart
@@ -47,13 +47,14 @@ hermes plugins remove sealish
 - You can run `setup` again at any time. Pressing Enter keeps each current answer.
 - If Hermes's messaging extra is missing, `setup` says so and shows the command:
   `hermes pm install --extra messaging`.
-- With a [PIN](#9-the-pin-of-the-key-file) set, every command that needs the keys asks for it: `pair`, `devices`,
+- Every command that needs the keys asks for the [PIN](#9-the-pin-of-the-key-file): `pair`, `devices`,
   `assign`, `revoke`, `rotate-keys`, `status`, `ntfy test`, `pin`, and a `setup` that looks at the paired phones.
   These do not: `disable`, `home`, `voice`, `passphrase`, `ntfy on` and `off`, and `purge`.
 
 ## 2. Setup
 
-`hermes sealish setup` asks for the **route**, the **address** your phone dials (it goes into the pairing QR),
+`hermes sealish setup` asks first for the [**PIN**](#9-the-pin-of-the-key-file) of the key file (once: a later
+setup finds it set), then for the **route**, the **address** your phone dials (it goes into the pairing QR),
 whether to allow [ECC-only phones](#ecc-only-phones), an optional **pairing passphrase**, the **profiles** to serve, the [home chat](#4-home-chat) and
 [voice messages](#5-voice-messages). Find how your phone reaches Hermes:
 
@@ -256,28 +257,29 @@ Not removed, because Sealish did not install them: the ntfy program and Tailscal
 
 ## 9. The PIN of the key file
 
-Off by default: without a PIN the master key is the plain file `master.key`, and whoever reads it opens
-everything Sealish sealed. With a PIN it is sealed in `master.key.json`: a copy of Sealish's folder (a backup, a
-disk image) then opens no stored chat without the PIN ([why the PIN exists](security.md#41-why-the-pin-exists),
+Required. Sealish keeps its master key only sealed under the PIN (`master.key.json`), and serves nothing
+without one: a copy of Sealish's folder (a backup, a disk image) opens no stored chat without the PIN
+([why the PIN exists](security.md#41-why-the-pin-exists),
 [what it protects and what it does not](security.md#44-what-it-protects-and-what-it-does-not)).
 
 ```
-hermes sealish pin             # no PIN yet: asks the new PIN twice. With a PIN: asks it, then the new one twice
-hermes sealish pin --remove    # says that the master key becomes a plain file again, asks, then asks the PIN
+hermes sealish setup           # the first setup asks the new PIN twice, before anything else
+hermes sealish pin             # asks the PIN, then the new one twice (no PIN yet: asks the new one twice)
 ```
 
 | Rule | Detail |
 |---|---|
 | The PIN | 6 or more characters. A new one is asked twice and must differ from the old one. A forgotten PIN cannot be recovered |
 | What changes | Only the key file is sealed again. The master key stays the same: chats, settings and paired phones are kept |
-| Without a terminal | The PIN comes from the variable `SEALISH_PIN`, a new one from `SEALISH_NEW_PIN`; `pin --remove --yes` asks nothing |
-| The plain file | Setting a PIN overwrites `master.key` and deletes it; `pin --remove` writes it again |
-| A copy made before | A copy of Sealish's folder from before the PIN was set holds the plain key. A copy of `master.key.json` from before a change opens with the old PIN |
+| Without a terminal | The PIN comes from the variable `SEALISH_PIN`, a new one from `SEALISH_NEW_PIN` (also for the first setup) |
+| No removal | The PIN cannot be removed. Without a PIN set (`setup` was refused or never run), every command that needs the keys says so, and the gateway serves nothing |
+| An installation from before the PIN was required | Its plain `master.key` is not read. Remove Sealish's data ([section 8](#8-removing-sealish)), set it up again and pair the phones again |
+| A copy made before | A copy of `master.key.json` from before a change opens with the old PIN |
 | A failure | A wrong PIN, a too short one, the same one again, two entries that differ, a stop in the middle: the key file opens as before, or with the new PIN when the change was already in place |
 | A running gateway | Goes on with the keys it has. Its next start needs the PIN |
-| Shown | A `Key file:` line in `hermes sealish status`; `pin_set`, `pin_changed`, `pin_removed` in the log |
+| Shown | A `Key file:` line in `hermes sealish status`; `pin_set`, `pin_changed` in the log |
 
-**Starting the gateway with a PIN set** ([how the gateway gets the PIN](security.md#43-how-the-gateway-gets-the-pin)):
+**Starting the gateway** ([how the gateway gets the PIN](security.md#43-how-the-gateway-gets-the-pin)):
 
 | Start | What to do |
 |---|---|
@@ -285,6 +287,6 @@ hermes sealish pin --remove    # says that the master key becomes a plain file a
 | As a service | Put `SEALISH_PIN` into the service's environment. The key file is then protected only while the machine is off or against a copy of the disk without that environment, not against someone who reads the service's environment |
 | Without the PIN, or with a wrong one | Sealish serves nothing and the rest of Hermes runs; the log has `sealish_locked` and the cause. Start the gateway again with the PIN |
 
-After a PIN change, change `SEALISH_PIN` in the service's environment too; after `pin --remove`, take it out.
+After a PIN change, change `SEALISH_PIN` in the service's environment too.
 
 [← Docs index](../index.md)

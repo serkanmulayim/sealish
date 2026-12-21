@@ -117,11 +117,9 @@ def setup(parser: argparse.ArgumentParser) -> None:
     k.add_argument("--relock", action="store_true",
                    help="Also encrypt every stored message again with the new key and delete the older keys (a copy "
                         "of chats.db from before no longer opens; safe to stop and run again)")
-    pin = sub.add_parser("pin", help="Set or change the PIN that seals the key file (the master key); asked at every "
-                                     "start of the gateway and by every command that needs the keys")
-    pin.add_argument("--remove", action="store_true",
-                     help="Remove the PIN: the master key is a plain file again")
-    pin.add_argument("--yes", action="store_true", help="Remove without asking")
+    sub.add_parser("pin", help="Set the PIN that seals the key file (the master key), or change it. Sealish serves "
+                               "nothing without one; it is asked at every start of the gateway and by every "
+                               "command that needs the keys")
     pg = sub.add_parser("purge", help="Delete Sealish's data for every profile: paired devices, keys, chats (asks "
                                       "twice; disable every profile first)")
     pg.add_argument("--dry-run", action="store_true", help="Show what would be deleted, change nothing")
@@ -802,6 +800,7 @@ def interactive_setup_all() -> None:
     """`hermes sealish setup` with no arguments: the shared settings once, then which profiles to serve."""
     from hermes_cli.gateway_setup_wizard import save_env_values
     print("Sealish setup. Enter keeps the value in brackets.\n")
+    settle_key_file()
     shared = load_shared_config()
     port = (shared or {}).get("port", DEFAULT_PORT)
     current = route_of(shared)  # asked on every run; Enter keeps it
@@ -904,8 +903,11 @@ def interactive_setup_all() -> None:
     print(f"Then pair your phone: {_cmd()} pair")
 
 
-SERVICE_PIN_NOTE = (f"A gateway that runs now goes on with the keys it has. One that runs as a service reads the "
-                    f"PIN from {keyfile.PIN_ENV} in its environment at every start: set it there.")
+PIN_HELP = (f"Sealish keeps its master key sealed under a PIN ({keyfile.PIN_MIN} or more characters) and serves "
+            "nothing without one. The gateway needs the PIN at every start, and the commands that use the keys ask "
+            "for it. A forgotten PIN cannot be recovered.")
+SERVICE_PIN_NOTE = (f"A gateway started in a terminal asks for the PIN. One that runs as a service reads it from "
+                    f"{keyfile.PIN_ENV} in its environment at every start: set it there.")
 
 
 def key_file_line() -> str:
@@ -917,48 +919,45 @@ def key_file_line() -> str:
     if state == "pin":
         return (f"sealed with the PIN ({keyfile.SEALED_FILE}); the gateway reads it from {keyfile.PIN_ENV} or asks "
                 "at the terminal")
-    return (f"plain ({keyfile.PLAIN_FILE}, no PIN): whoever reads this file opens everything Sealish sealed "
-            f"(set a PIN: {_cmd()} pin)")
+    if state == "none":
+        return f"none yet: no PIN is set, and Sealish serves nothing without one (set it: {_cmd()} pin)"
+    return f"not usable ({state}): {_cmd()} pin says why"
 
 
-def pin_command(remove: bool, yes: bool) -> None:
-    """`hermes sealish pin`: set the PIN, change it, or remove it. Only the key file is sealed again; the master
-    key stays the same, so chats, settings and paired phones are kept."""
+def settle_key_file(indent: str = "") -> None:
+    """Setup's first step, and `pin` without a PIN: make the key file under a new PIN. With a PIN set it does
+    nothing. An older plain key file, or stored data without its key file, is refused (KeyFileError)."""
     folder = deployment_dir()
-    state = keyfile.state(folder)
-    if remove:
-        if state in ("plain", "none"):
-            raise SystemExit("sealish: no PIN is set.")
-        # Said before it is done: from then on the key is readable by whoever reads the file.
-        print(f"Removing the PIN stores the master key as the plain file {keyfile.PLAIN_FILE} again: whoever reads "
-              "that file opens everything Sealish sealed.")
-        if not yes and not _ask("Remove the PIN?"):
-            print("Nothing changed.")
-            return
-        pin = keyfile.current_pin()
-        try:
-            keyfile.remove(folder, pin)
-        finally:
-            keyfile.wipe(pin)
-        logger.info("sealish: pin_removed")
-        print(f"PIN removed. The master key is the plain file {keyfile.PLAIN_FILE} again. Chats, settings and "
-              f"paired phones are kept. Take {keyfile.PIN_ENV} out of a service's environment.")
+    if keyfile.state(folder) == "pin":
         return
-    pin = keyfile.current_pin() if state == "pin" else None  # the old PIN is asked first
+
+    def fresh(old: Optional[bytearray]) -> bytearray:
+        """Say what the PIN is for, then ask it (twice in a terminal, else from SEALISH_NEW_PIN)."""
+        print(indent + PIN_HELP)
+        return keyfile.new_pin(old)
+
+    keyfile.create(folder, fresh)
+    logger.info("sealish: pin_set")
+    print(f"{indent}✓ PIN set. The master key is sealed in {keyfile.SEALED_FILE}. {SERVICE_PIN_NOTE}")
+
+
+def pin_command() -> None:
+    """`hermes sealish pin`: set the PIN where none is set, else change it. A change seals only the key file
+    again; the master key stays the same, so chats, settings and paired phones are kept."""
+    folder = deployment_dir()
+    if keyfile.state(folder) != "pin":
+        settle_key_file()
+        return
+    pin = keyfile.current_pin()  # the old PIN is asked first
     try:
         keyfile.change(folder, pin, keyfile.new_pin)
     finally:
         keyfile.wipe(pin)
-    if pin is None:
-        logger.info("sealish: pin_set")
-        print(f"PIN set. The master key is sealed in {keyfile.SEALED_FILE}; the plain {keyfile.PLAIN_FILE} was "
-              "overwritten and deleted. Chats, settings and paired phones are kept. A copy of Sealish's folder "
-              "made before still holds the plain key.")
-    else:
-        logger.info("sealish: pin_changed")
-        print("PIN changed. Only the key file was sealed again: chats, settings and paired phones are kept. A "
-              f"copy of {keyfile.SEALED_FILE} made before still opens with the old PIN.")
-    print(SERVICE_PIN_NOTE)
+    logger.info("sealish: pin_changed")
+    print("PIN changed. Only the key file was sealed again: chats, settings and paired phones are kept. A "
+          f"copy of {keyfile.SEALED_FILE} made before still opens with the old PIN.")
+    print(f"A gateway that runs now goes on with the keys it has. Change {keyfile.PIN_ENV} in a service's "
+          "environment too.")
 
 
 def handle(args: argparse.Namespace) -> None:
@@ -974,7 +973,7 @@ def handle(args: argparse.Namespace) -> None:
 def _handle(args: argparse.Namespace) -> None:
     """Run the chosen subcommand."""
     if args.sealish_cmd == "pin":
-        pin_command(bool(getattr(args, "remove", False)), bool(getattr(args, "yes", False)))
+        pin_command()
         return
     if args.sealish_cmd == "setup" and getattr(args, "profile", None):
         _setup_other(args)
@@ -1001,6 +1000,7 @@ def _handle(args: argparse.Namespace) -> None:
         if args.sealish_cmd == "setup":
             if messaging_missing():
                 raise SystemExit(f"sealish: {MESSAGING_HINT}")
+            settle_key_file()  # first: without a PIN nothing below would be served
             shared = settle_shared(args.host, args.port, (lambda q: True) if args.yes else _ask, args.app_address,
                                    getattr(args, "tls_proxy", None))
             save_env_values(**profile_values(args.name))
@@ -1023,8 +1023,8 @@ def _handle(args: argparse.Namespace) -> None:
                   "The listener closes when no profile uses it.")
         else:
             if (deployment_dir() / "deployment.db").exists():
-                # The key file is opened before anything is printed: with a PIN set, the question for it would
-                # otherwise come in the middle of the lines below.
+                # The key file is opened before anything is printed: the question for the PIN would otherwise
+                # come in the middle of the lines below.
                 keyfile.master_key(deployment_dir())
             shared = load_shared_config()
             where = f"{shared['host']}:{shared['port']}" if shared else f"not set up (run `{_cmd()} setup`)"

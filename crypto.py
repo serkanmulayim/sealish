@@ -654,8 +654,8 @@ class Keyring:
             except sqlite3.OperationalError:  # another process (gateway or CLI) added it at the same moment
                 pass
         from . import keyfile  # here, not at the top: keyfile imports this module
-        # Wraps KEKs and device keys. Plain on disk without a PIN, else opened with the PIN (KeyFileError when
-        # it cannot be opened: nothing below runs, and no key is made in its place).
+        # Wraps KEKs and device keys. On disk only sealed under the PIN (KeyFileError when no PIN is set or the
+        # file cannot be opened: nothing below runs, and no key is made in its place).
         self._master = keyfile.master_key(folder)
         pem = self._secret_file("server_key.pem", lambda: ec.generate_private_key(ec.SECP256R1()).private_bytes(
             serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))

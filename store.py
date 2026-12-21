@@ -23,7 +23,7 @@ try:
 except ImportError:  # a system without them (Windows): KEKs are then never deleted
     fcntl = None
 
-from . import crypto
+from . import crypto, keyfile
 
 
 PAIR_CODE_TTL_S = 300  # a pairing code (and its QR) is valid for 5 minutes
@@ -194,7 +194,10 @@ def _device_type_aad(device_id: str) -> str:
 
 def devices_store() -> "Store":
     """The deployment's device, pairing-code and key database (with its Keyring)."""
-    return Store(deployment_dir() / DEPLOYMENT_DB, deployment=True)
+    folder = deployment_dir()
+    # Opened before the database is made: a refused key file (no PIN yet) leaves no database without its key.
+    keyfile.master_key(folder)
+    return Store(folder / DEPLOYMENT_DB, deployment=True)
 
 
 def chats_store(keyring: "crypto.Keyring") -> "Store":

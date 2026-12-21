@@ -17,12 +17,13 @@ def _interactive_setup() -> None:
     from hermes_cli.setup import prompt, prompt_yes_no
 
     from .cli import (DEFAULT_HOST, DEFAULT_PORT, ECC_ONLY_HELP, ECC_ONLY_QUESTION, ecc_only_note, print_pair_code,
-                      profile_values, settle_ecc_only, settle_shared, with_port)
+                      profile_values, settle_ecc_only, settle_key_file, settle_shared, with_port)
     from .store import devices_store, load_shared_config
 
     print_setup_header("Sealish")
     if not confirm_reconfigure("Sealish", "SEALISH_ENABLED"):
         return
+    settle_key_file("  ")  # first: without a PIN nothing below would be served
     print("  Sealish serves chat apps directly from this gateway. All profiles that enable it share one listener.")
     print("  Listening address: 127.0.0.1 = this machine only, reached through an SSH tunnel or Tailscale;")
     print("  0.0.0.0 = every network of this machine, so the phone connects directly (LAN, or a forwarded port).")

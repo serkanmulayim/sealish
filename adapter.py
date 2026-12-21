@@ -295,7 +295,7 @@ class SealishAdapter(BasePlatformAdapter):
         return True
 
     async def _open_key_file(self) -> bool:
-        """Open the key file before anything is served: with a PIN set, the PIN comes from ``SEALISH_PIN`` or
+        """Open the key file before anything is served: the PIN comes from ``SEALISH_PIN`` or
         from the person at the terminal. False: this profile is not served. A refusal is final for this gateway
         (Hermes does not try again); while a person is still awaited, Hermes tries again."""
         try:

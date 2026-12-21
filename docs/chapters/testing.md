@@ -33,8 +33,10 @@ Hermes, profile or model is needed.
 `tests/test_devices.py` holds the tests of [the device's type](encryption-and-pairing-protocol.md#the-devices-type)
 and of [the profiles of a phone](setup.md#31-profiles-of-a-phone).
 
-`tests/test_keyfile.py` holds the tests of [the key file](security.md#4-the-key-file): the PIN, a stop at each
-step of a change, and the gateway's start with and without the PIN.
+`tests/test_keyfile.py` holds the tests of [the key file](security.md#4-the-key-file): the PIN at setup, a
+change of it, a stop at each step, and the gateway's start with and without the PIN. The fixture of every test
+file sets Sealish up with a test PIN. `tools/echo_gateway.py` uses `SEALISH_PIN`, else a fixed test PIN that it
+prints; another process that opens its home needs the same PIN in `SEALISH_PIN`.
 
 `tests/notifications/` holds the tests of the [notifications through ntfy](notifications.md). Most of them start the
 real ntfy program (never a stand-in for the server) and are skipped when this machine has none with a server in it.
