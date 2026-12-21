@@ -296,14 +296,13 @@ class SealishAdapter(BasePlatformAdapter):
 
     async def _open_key_file(self) -> bool:
         """Open the key file before anything is served: with a PIN set, the PIN comes from ``SEALISH_PIN`` or
-        from the person at the terminal (and the YubiKey). False: this profile is not served. A refusal is final
-        for this gateway (Hermes does not try again, so a wrong YubiKey PIN uses one try); while a person is
-        still awaited, Hermes tries again."""
+        from the person at the terminal. False: this profile is not served. A refusal is final for this gateway
+        (Hermes does not try again); while a person is still awaited, Hermes tries again."""
         try:
             await keyfile.unlock_for_gateway(deployment_dir())
         except keyfile.Pending:
-            logger.warning("[%s] sealish_waiting_for_pin: the key file is not opened yet (the PIN, or the "
-                           "YubiKey's touch, is awaited at the terminal); Sealish serves nothing until then",
+            logger.warning("[%s] sealish_waiting_for_pin: the key file is not opened yet (the PIN is awaited at the "
+                           "terminal); Sealish serves nothing until then",
                            self.name)
             return False
         except keyfile.KeyFileError as exc:

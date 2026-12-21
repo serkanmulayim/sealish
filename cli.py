@@ -1,5 +1,5 @@
 """`hermes sealish …`: enable or disable a profile, pair phones, list, assign and revoke devices, rotate keys,
-set the PIN of the key file and its YubiKey.
+set the PIN of the key file.
 
 Settings live in two places: deployment-wide (listen address and port, the address apps use) in
 ``<main HERMES_HOME>/plugin-data/sealish/config.json``, shared by every profile; and per profile only whether
@@ -120,12 +120,8 @@ def setup(parser: argparse.ArgumentParser) -> None:
     pin = sub.add_parser("pin", help="Set or change the PIN that seals the key file (the master key); asked at every "
                                      "start of the gateway and by every command that needs the keys")
     pin.add_argument("--remove", action="store_true",
-                     help="Remove the PIN (and the YubiKey): the master key is a plain file again")
+                     help="Remove the PIN: the master key is a plain file again")
     pin.add_argument("--yes", action="store_true", help="Remove without asking")
-    yk = sub.add_parser("yubikey", help="A YubiKey as the second factor of the PIN: the key file then opens only "
-                                        "with the PIN and the YubiKey (its own PIN and a touch)")
-    yk.add_argument("state", nargs="?", choices=("on", "off"), help="Turn it on or off (leave out to show it)")
-    yk.add_argument("--yes", action="store_true", help="Turn it on without asking")
     pg = sub.add_parser("purge", help="Delete Sealish's data for every profile: paired devices, keys, chats (asks "
                                       "twice; disable every profile first)")
     pg.add_argument("--dry-run", action="store_true", help="Show what would be deleted, change nothing")
@@ -910,9 +906,6 @@ def interactive_setup_all() -> None:
 
 SERVICE_PIN_NOTE = (f"A gateway that runs now goes on with the keys it has. One that runs as a service reads the "
                     f"PIN from {keyfile.PIN_ENV} in its environment at every start: set it there.")
-YUBIKEY_LOSS = ("A lost or broken YubiKey means the key file cannot be opened: the chats stored here cannot be read "
-                "any more, and the phones must be paired again. Every start of the gateway then needs a person "
-                "for the touch.")
 
 
 def key_file_line() -> str:
@@ -921,9 +914,6 @@ def key_file_line() -> str:
         state = keyfile.state(deployment_dir())
     except keyfile.KeyFileError as exc:
         return f"cannot be read ({exc.code}): {exc.message}"
-    if state == "pin+yubikey":
-        return (f"sealed with the PIN and a YubiKey ({keyfile.SEALED_FILE}); every start of the gateway needs the "
-                "PIN, the YubiKey's PIN and a touch")
     if state == "pin":
         return (f"sealed with the PIN ({keyfile.SEALED_FILE}); the gateway reads it from {keyfile.PIN_ENV} or asks "
                 "at the terminal")
@@ -941,8 +931,7 @@ def pin_command(remove: bool, yes: bool) -> None:
             raise SystemExit("sealish: no PIN is set.")
         # Said before it is done: from then on the key is readable by whoever reads the file.
         print(f"Removing the PIN stores the master key as the plain file {keyfile.PLAIN_FILE} again: whoever reads "
-              "that file opens everything Sealish sealed." + (" The YubiKey is turned off with it."
-                                                              if state == "pin+yubikey" else ""))
+              "that file opens everything Sealish sealed.")
         if not yes and not _ask("Remove the PIN?"):
             print("Nothing changed.")
             return
@@ -955,7 +944,7 @@ def pin_command(remove: bool, yes: bool) -> None:
         print(f"PIN removed. The master key is the plain file {keyfile.PLAIN_FILE} again. Chats, settings and "
               f"paired phones are kept. Take {keyfile.PIN_ENV} out of a service's environment.")
         return
-    pin = keyfile.current_pin() if state.startswith("pin") else None  # the old PIN is asked first
+    pin = keyfile.current_pin() if state == "pin" else None  # the old PIN is asked first
     try:
         keyfile.change(folder, pin, keyfile.new_pin)
     finally:
@@ -972,40 +961,8 @@ def pin_command(remove: bool, yes: bool) -> None:
     print(SERVICE_PIN_NOTE)
 
 
-def yubikey_command(wanted: Optional[str], yes: bool) -> None:
-    """`hermes sealish yubikey [on|off]`: show, turn on or turn off the YubiKey as the PIN's second factor."""
-    folder = deployment_dir()
-    state = keyfile.state(folder)
-    if wanted is None:
-        if state == "pin+yubikey":
-            print("YubiKey: on. The key file opens only with the PIN and the YubiKey (its own PIN and a touch).")
-        elif state == "pin":
-            print(f"YubiKey: off. The key file opens with the PIN alone (turn it on: {_cmd()} yubikey on).")
-        else:
-            print(f"YubiKey: off. No PIN is set; a YubiKey is the second factor of a PIN (set one: {_cmd()} pin).")
-        return
-    if not state.startswith("pin"):
-        raise SystemExit(f"sealish: a YubiKey is the second factor of a PIN: set a PIN first ({_cmd()} pin).")
-    if wanted == "on" and state == "pin":
-        print(YUBIKEY_LOSS)  # said before it is done
-        if not yes and not _ask("Turn the YubiKey on?"):
-            print("Nothing changed.")
-            return
-    pin = keyfile.current_pin()
-    try:
-        keyfile.change(folder, pin, keyfile.new_pin, yubikey=(wanted == "on"))
-    finally:
-        keyfile.wipe(pin)
-    logger.info("sealish: yubikey_%s", wanted)
-    if wanted == "on":
-        print("YubiKey on. The key file opens only with the PIN and this YubiKey: every start of the gateway and "
-              "every command that needs the keys asks for the PIN, the YubiKey's PIN and a touch.")
-    else:
-        print("YubiKey off. The key file opens with the PIN alone again.")
-
-
 def handle(args: argparse.Namespace) -> None:
-    """Run the chosen subcommand. A refusal of the key file (a wrong PIN, none given, a YubiKey's refusal) ends
+    """Run the chosen subcommand. A refusal of the key file (a wrong PIN, none given) ends
     the command with the refusal's fixed text."""
     try:
         _handle(args)
@@ -1018,9 +975,6 @@ def _handle(args: argparse.Namespace) -> None:
     """Run the chosen subcommand."""
     if args.sealish_cmd == "pin":
         pin_command(bool(getattr(args, "remove", False)), bool(getattr(args, "yes", False)))
-        return
-    if args.sealish_cmd == "yubikey":
-        yubikey_command(getattr(args, "state", None), bool(getattr(args, "yes", False)))
         return
     if args.sealish_cmd == "setup" and getattr(args, "profile", None):
         _setup_other(args)

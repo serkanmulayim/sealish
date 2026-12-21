@@ -11,7 +11,6 @@
 - [7. Backups](#7-backups)
 - [8. Removing Sealish](#8-removing-sealish)
 - [9. The PIN of the key file](#9-the-pin-of-the-key-file)
-- [10. YubiKey](#10-yubikey)
 
 ## 1. Commands
 
@@ -35,7 +34,6 @@ hermes sealish ntfy [on|off|test]                # "You have messages" through n
 hermes sealish rotate-keys                       # new encryption key for what comes after; stored messages keep theirs
 hermes sealish rotate-keys --relock              # also encrypt stored messages again and delete the older keys
 hermes sealish pin [--remove]                    # set, change or remove the PIN that seals the key file (section 9)
-hermes sealish yubikey [on|off]                  # a YubiKey as the PIN's second factor; without a word: its state (section 10)
 hermes sealish disable <profile>                 # stop serving one profile
 hermes -p <profile> sealish setup --name <name>  # rename a profile in apps (or long-press it in the app)
 hermes plugins update sealish                    # update for every profile, then: hermes gateway restart
@@ -50,9 +48,8 @@ hermes plugins remove sealish
 - If Hermes's messaging extra is missing, `setup` says so and shows the command:
   `hermes pm install --extra messaging`.
 - With a [PIN](#9-the-pin-of-the-key-file) set, every command that needs the keys asks for it: `pair`, `devices`,
-  `assign`, `revoke`, `rotate-keys`, `status`, `ntfy test`, `pin`, `yubikey on` and `off`, and a `setup` that
-  looks at the paired phones. These do not: `disable`, `home`, `voice`, `passphrase`, `ntfy on` and `off`,
-  `yubikey` without a word, and `purge`.
+  `assign`, `revoke`, `rotate-keys`, `status`, `ntfy test`, `pin`, and a `setup` that looks at the paired phones.
+  These do not: `disable`, `home`, `voice`, `passphrase`, `ntfy on` and `off`, and `purge`.
 
 ## 2. Setup
 
@@ -260,8 +257,9 @@ Not removed, because Sealish did not install them: the ntfy program and Tailscal
 ## 9. The PIN of the key file
 
 Off by default: without a PIN the master key is the plain file `master.key`, and whoever reads it opens
-everything Sealish sealed. With a PIN it is sealed in `master.key.json`
-([the key file](security.md#4-the-key-file): what the PIN protects and what it does not).
+everything Sealish sealed. With a PIN it is sealed in `master.key.json`: a copy of Sealish's folder (a backup, a
+disk image) then opens no stored chat without the PIN ([why the PIN exists](security.md#41-why-the-pin-exists),
+[what it protects and what it does not](security.md#44-what-it-protects-and-what-it-does-not)).
 
 ```
 hermes sealish pin             # no PIN yet: asks the new PIN twice. With a PIN: asks it, then the new one twice
@@ -288,35 +286,5 @@ hermes sealish pin --remove    # says that the master key becomes a plain file a
 | Without the PIN, or with a wrong one | Sealish serves nothing and the rest of Hermes runs; the log has `sealish_locked` and the cause. Start the gateway again with the PIN |
 
 After a PIN change, change `SEALISH_PIN` in the service's environment too; after `pin --remove`, take it out.
-
-## 10. YubiKey
-
-Off by default, and only with a [PIN](#9-the-pin-of-the-key-file) set. With it on, the key file opens only with
-the PIN **and** the YubiKey, which wants its own PIN and a touch
-([the YubiKey](security.md#42-the-yubikey): how it works, and its limits). A copy of Sealish's folder with the
-PIN does not open without the device.
-
-**A lost or broken YubiKey means the key file cannot be opened: the stored chats cannot be read any more, and
-the phones must be paired again.**
-
-```
-uv pip install --python "<the Python that runs Hermes>" "yubikey-manager>=5.9,<6"   # Yubico's library, once
-ykman piv keys generate --algorithm ECCP256 --pin-policy ONCE --touch-policy ALWAYS 9d -   # once, on the YubiKey
-hermes sealish yubikey on      # says what a lost YubiKey means and asks; then the PIN, the YubiKey's PIN, a touch
-hermes sealish yubikey         # shows whether it is on
-hermes sealish yubikey off     # back to the PIN alone; needs the YubiKey once more
-```
-
-| Rule | Detail |
-|---|---|
-| Yubico's library | `yubikey-manager` is loaded only when a YubiKey is turned on or used; an installation without a YubiKey does not need it. When it is missing, the command says so and prints the install line with the path of the Python that runs Hermes. It is not one of Hermes's own libraries: a Hermes update that builds a new Python environment can leave it out, and the same line installs it again. Until then Sealish does not serve (`sealish_locked`, `yubikey_library_missing`); nothing is lost |
-| The smart card service | PCSC: part of macOS; `pcscd` on Linux, where installing the library also needs `swig` and the PCSC development files (it is built on the machine) |
-| The device's key | Slot 9d, P-256, made with `ykman` as above; firmware 5.3 or newer. A key that is used without the PIN or without a touch is refused |
-| One YubiKey | Exactly one is plugged in while a command or a start needs it |
-| The YubiKey's PIN | Typed hidden, or from `SEALISH_YUBIKEY_PIN` without a terminal. Three wrong ones block it; a PIN from the variable is not tried when one try is left |
-| Every start of the gateway | Needs a person for the touch, also after a crash or a reboot. A service without a person there is not served (`sealish_locked`, `yubikey_no_touch`) |
-| Every command that needs the keys | Asks the PIN, the YubiKey's PIN and a touch |
-| PIN change, `yubikey off`, `pin --remove` | Each needs the YubiKey once. `pin --remove` turns the YubiKey off with the PIN |
-| Shown | The `Key file:` line in `hermes sealish status`; `yubikey_on`, `yubikey_off` in the log |
 
 [← Docs index](../index.md)

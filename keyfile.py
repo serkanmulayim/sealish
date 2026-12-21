@@ -1,10 +1,9 @@
-"""Sealish's key file: the master key on disk, plain or sealed under a PIN, with a YubiKey as an optional second factor.
+"""Sealish's key file: the master key on disk, plain or sealed under a PIN.
 
 Without a PIN the master key is the plain file ``master.key`` (0600). With a PIN it is ``master.key.json``: the
-master key sealed with AES-256-GCM under a key that scrypt derives from the PIN; with a YubiKey on, that key is an
-HKDF of the scrypt output and of an ECDH secret that only the YubiKey computes. The file has a version and names
-its algorithms, so each can be replaced. A change of the PIN or of the second factor seals the same master key
-again: nothing else that Sealish stores changes. See docs/chapters/security.md#4-the-key-file.
+master key sealed with AES-256-GCM under a key that scrypt derives from the PIN. The file has a version and names
+its algorithms, so each can be replaced. A change of the PIN seals the same master key again: nothing else that
+Sealish stores changes. See docs/chapters/security.md#4-the-key-file.
 
 Secrets (PIN, derived key, master key during a change) are held in bytearrays and overwritten after use. What
 Python copies on its own (the text typed in the terminal, the result of ``hashlib.scrypt``) cannot be overwritten.
@@ -27,10 +26,6 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Callable, Iterator, Optional
 
-from cryptography.hazmat.primitives import hashes
-from cryptography.hazmat.primitives.asymmetric import ec
-from cryptography.hazmat.primitives.kdf.hkdf import HKDF
-
 from . import crypto
 
 try:  # file locks of POSIX systems
@@ -44,7 +39,6 @@ NEW_SUFFIX = ".new"  # the next sealed file, beside the old one, until it was op
 LOCK_FILE = "keyfile.lock"  # held alone during a change of the key file (empty)
 PIN_ENV = "SEALISH_PIN"  # the PIN, where no person can type it (a service)
 NEW_PIN_ENV = "SEALISH_NEW_PIN"  # the new PIN of `hermes sealish pin`, where no person can type it
-YUBIKEY_PIN_ENV = "SEALISH_YUBIKEY_PIN"  # the YubiKey's own PIN, where no person can type it
 PIN_MIN = 6  # shortest PIN accepted, in characters
 VERSION = 1  # version of the key file's format
 KDF_SCRYPT = "scrypt"  # the PIN's key derivation
@@ -53,13 +47,11 @@ SCRYPT_R = 8  # scrypt block size
 SCRYPT_P = 1  # scrypt parallelism
 SCRYPT_N_MAX = 2 ** 20  # largest cost read from a file: a changed file must not take all memory
 CIPHER_AES_GCM = "aes-256-gcm"  # how the master key is sealed
-FACTOR_YUBIKEY = "yubikey-piv-ecdh-p256"  # second factor: ECDH with the P-256 key in the YubiKey's PIV slot 9d
-COMBINE_HKDF = "hkdf-sha384"  # how the PIN's key and the second factor's secret become the file's key
 SALT_BYTES = 16  # scrypt salt
 LOCKED_WORD = "sealish_locked"  # the fixed word in the log when the gateway cannot open the key file
 UNLOCK_WAIT_S = 20.0  # how long one gateway connect waits for the PIN; Hermes then tries again (it allows 30 s)
 HOLDER_MODULE = "_sealish_keyfile"  # sys.modules key: the opened master key is shared by the plugin's copies
-_AAD = "sealish/key-file/v1"  # prefix of the AAD and of the HKDF info
+_AAD = "sealish/key-file/v1"  # prefix of the AAD of the sealed master key
 
 
 class KeyFileError(Exception):
@@ -73,7 +65,7 @@ class KeyFileError(Exception):
 
 
 class Pending(Exception):
-    """The gateway's unlock is still waiting for a person (the PIN in the terminal, a touch)."""
+    """The gateway's unlock is still waiting for a person (the PIN in the terminal)."""
 
 
 def wipe(*buffers: Optional[bytearray]) -> None:
@@ -103,7 +95,7 @@ def _unknown(what: str) -> KeyFileError:
 
 
 def parse(raw: bytes) -> dict[str, Any]:
-    """The key file as a checked dict {version, kdf, cipher, second_factor, sealed (bytes)}; refuses a damaged
+    """The key file as a checked dict {version, kdf, cipher, sealed (bytes)}; refuses a damaged
     file and one of an unknown version or algorithm."""
     try:
         data = json.loads(raw)
@@ -117,7 +109,7 @@ def parse(raw: bytes) -> dict[str, Any]:
     if data["version"] != VERSION:
         raise _unknown("a version")
     try:
-        kdf, factor = data["kdf"], data["second_factor"]
+        kdf = data["kdf"]
         if kdf["name"] != KDF_SCRYPT:
             raise _unknown("a key derivation")
         if data["cipher"] != CIPHER_AES_GCM:
@@ -130,84 +122,51 @@ def parse(raw: bytes) -> dict[str, Any]:
         salt, sealed = crypto.b64d(kdf["salt"]), crypto.b64d(data["sealed"])
         if len(salt) != SALT_BYTES or len(sealed) != crypto.IV_BYTES + crypto.KEY_BYTES + crypto.TAG_BYTES:
             raise _damaged()
-        if factor is not None:
-            if factor["name"] != FACTOR_YUBIKEY or factor["combine"] != COMBINE_HKDF:
-                raise _unknown("a second factor")
-            if len(crypto.b64d(factor["key_id"])) != 32 or len(crypto.b64d(factor["ephemeral"])) != 65:
-                raise _damaged()
-            factor = {k: str(factor[k]) for k in ("name", "slot", "key_id", "ephemeral", "combine")}
     except KeyFileError:
         raise
     except Exception:  # a missing field, a wrong type, bad base64
         raise _damaged() from None
     return {"version": VERSION, "kdf": {"name": KDF_SCRYPT, "salt": str(kdf["salt"]), "n": n, "r": r, "p": p},
-            "cipher": CIPHER_AES_GCM, "second_factor": factor, "sealed": sealed}
+            "cipher": CIPHER_AES_GCM, "sealed": sealed}
 
 
 def _aad(header: dict[str, Any]) -> str:
     """AAD of the sealed master key: the whole header, so a file whose header was changed does not open."""
-    plain = {k: header[k] for k in ("version", "kdf", "cipher", "second_factor")}
+    plain = {k: header[k] for k in ("version", "kdf", "cipher")}
     return f"{_AAD}|" + json.dumps(plain, sort_keys=True, separators=(",", ":"))
 
 
 def _pin_key(pin: bytearray, kdf: dict[str, Any]) -> bytearray:
     """The PIN's key: scrypt with the file's salt and cost."""
     n, r, p = kdf["n"], kdf["r"], kdf["p"]
-    # maxmem is given: OpenSSL's own limit (32 MiB) is below what the cost of a new file needs.
-    return bytearray(hashlib.scrypt(pin, salt=crypto.b64d(kdf["salt"]), n=n, r=r, p=p,
-                                    maxmem=128 * r * (n + p + 2) + 2 ** 20, dklen=crypto.KEY_BYTES))
-
-
-def _file_key(pin: bytearray, header: dict[str, Any], secret: Optional[bytearray]) -> bytearray:
-    """The key that seals the master key: the PIN's key, or with a second factor an HKDF of it and the secret."""
-    base = _pin_key(pin, header["kdf"])
-    if header["second_factor"] is None:
-        return base
-    both = bytearray(base + (secret or b""))
     try:
-        info = f"{_AAD}|{header['second_factor']['name']}".encode()
-        return bytearray(HKDF(hashes.SHA384(), crypto.KEY_BYTES, salt=crypto.b64d(header["kdf"]["salt"]),
-                              info=info).derive(both))
-    finally:
-        wipe(base, both)
+        # maxmem is given: OpenSSL's own limit (32 MiB) is below what the cost of a new file needs.
+        return bytearray(hashlib.scrypt(pin, salt=crypto.b64d(kdf["salt"]), n=n, r=r, p=p,
+                                        maxmem=128 * r * (n + p + 2) + 2 ** 20, dklen=crypto.KEY_BYTES))
+    except Exception as exc:  # too little memory, a library fault. Never the library's text: it can quote a secret
+        raise KeyFileError("key_file_failed", f"the PIN's key could not be derived ({type(exc).__name__}). Nothing "
+                                              "was changed.") from None
 
 
-def key_id(public: bytes) -> str:
-    """What the key file keeps of a YubiKey's public key: its SHA-256. The public key itself is not stored:
-    with it, whoever can break P-256 computes the YubiKey's part of the file's key from the file alone."""
-    return crypto.b64e(hashlib.sha256(public).digest())
-
-
-def seal_master(master: bytearray, pin: bytearray, factor_public: Optional[bytes] = None
-                ) -> tuple[bytes, Optional[bytearray]]:
-    """A new key file for the master key under this PIN (a new salt). With ``factor_public`` (the YubiKey's P-256
-    public point) the file also needs the YubiKey: a one-time key pair is made, its public half goes into the
-    file and its private half is dropped. Returns the file's bytes and the second factor's secret (None without
-    one), with which the caller opens the file again before it replaces the old one."""
+def seal_master(master: bytearray, pin: bytearray) -> bytes:
+    """A new key file for the master key under this PIN (a new salt): the file's bytes."""
     header: dict[str, Any] = {
         "version": VERSION,
         "kdf": {"name": KDF_SCRYPT, "salt": crypto.b64e(secrets.token_bytes(SALT_BYTES)), "n": SCRYPT_N,
                 "r": SCRYPT_R, "p": SCRYPT_P},
-        "cipher": CIPHER_AES_GCM, "second_factor": None}
-    secret: Optional[bytearray] = None
-    if factor_public is not None:
-        once = ec.generate_private_key(ec.SECP256R1())
-        peer = ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), factor_public)
-        secret = bytearray(once.exchange(ec.ECDH(), peer))
-        header["second_factor"] = {"name": FACTOR_YUBIKEY, "slot": "9d", "key_id": key_id(factor_public),
-                                   "ephemeral": crypto.b64e(crypto.public_bytes(once)), "combine": COMBINE_HKDF}
-    key = _file_key(pin, header, secret)
+        "cipher": CIPHER_AES_GCM}
+    key = _pin_key(pin, header["kdf"])
     try:
         sealed = crypto.seal(key, master, _aad(header))
     finally:
         wipe(key)
-    return (json.dumps({**header, "sealed": crypto.b64e(sealed)}, indent=2) + "\n").encode(), secret
+    return (json.dumps({**header, "sealed": crypto.b64e(sealed)}, indent=2) + "\n").encode()
 
 
-def open_sealed(raw: bytes, pin: bytearray, secret: Optional[bytearray] = None) -> bytearray:
-    """The master key of a key file's bytes. ``secret``: the second factor's secret when the file needs one."""
+def open_sealed(raw: bytes, pin: bytearray) -> bytearray:
+    """The master key of a key file's bytes, opened with this PIN."""
     header = parse(raw)
-    key = _file_key(pin, header, secret)
+    key = _pin_key(pin, header["kdf"])
     try:
         return bytearray(crypto.unseal(key, header["sealed"], _aad(header)))
     except crypto.CryptoError:
@@ -298,29 +257,6 @@ def check_new_pin(pin: bytearray, old: Optional[bytearray]) -> None:
         raise KeyFileError("pin_same", "the new PIN is the same as the old one. Nothing was changed.")
 
 
-def yubikey_pin() -> str:
-    """The YubiKey's own PIN: from ``SEALISH_YUBIKEY_PIN``, else typed hidden in a terminal. A str: Yubico's
-    library takes no other type."""
-    pin = _from_env(YUBIKEY_PIN_ENV)
-    if pin is None:
-        if not in_terminal():
-            raise KeyFileError("yubikey_pin_required", f"the key file needs the YubiKey and its PIN was not "
-                                                       f"given: run this in a terminal, or put it in the variable "
-                                                       f"{YUBIKEY_PIN_ENV}.")
-        pin = ask_hidden("YubiKey PIN")
-    try:
-        return pin.decode()
-    finally:
-        wipe(pin)
-
-
-def _device() -> Any:
-    """The plugged-in YubiKey (``yubikey.YubiKey``). Imported here only: an installation without a YubiKey
-    never loads Yubico's library."""
-    from . import yubikey
-    return yubikey.YubiKey(yubikey_pin)
-
-
 # -- reading the key file ---------------------------------------------------------------------------
 
 def _holder() -> Any:
@@ -338,43 +274,18 @@ def forget() -> None:
 
 
 def state(folder: Path) -> str:
-    """How the master key is kept: ``none`` (no key yet), ``plain``, ``pin`` or ``pin+yubikey``. Reads the
-    file's header only; refuses a damaged file."""
+    """How the master key is kept: ``none`` (no key yet), ``plain`` or ``pin``. Reads the file's header only;
+    refuses a damaged file."""
     try:
-        header = parse((folder / SEALED_FILE).read_bytes())
+        parse((folder / SEALED_FILE).read_bytes())
     except FileNotFoundError:
         return "plain" if (folder / PLAIN_FILE).exists() else "none"
-    return "pin+yubikey" if header["second_factor"] else "pin"
+    return "pin"
 
 
-def _factor_secret(header: dict[str, Any], device: Any) -> Optional[bytearray]:
-    """The second factor's secret for a key file, from the device: refuses a YubiKey whose key is not the one
-    the file was sealed for, before its PIN is asked or a try is used."""
-    factor = header["second_factor"]
-    if factor is None:
-        return None
-    if key_id(device.public_key()) != factor["key_id"]:
-        raise KeyFileError("yubikey_wrong", "this is not the YubiKey that the key file was sealed with (the key "
-                                            "in its slot 9d is another one). Nothing was changed.")
-    return device.secret(crypto.b64d(factor["ephemeral"]))
-
-
-def unlock(folder: Path, pin: bytearray, device: Any = None) -> bytearray:
-    """Open the sealed key file with this PIN (and the YubiKey when the file needs it); the master key. The
-    file is only read."""
-    raw = (folder / SEALED_FILE).read_bytes()
-    header = parse(raw)
-    own = device is None and header["second_factor"] is not None
-    if own:
-        device = _device()
-    secret: Optional[bytearray] = None
-    try:
-        secret = _factor_secret(header, device)
-        return open_sealed(raw, pin, secret)
-    finally:
-        wipe(secret)
-        if own:
-            device.close()
+def unlock(folder: Path, pin: bytearray) -> bytearray:
+    """Open the sealed key file with this PIN; the master key. The file is only read."""
+    return open_sealed((folder / SEALED_FILE).read_bytes(), pin)
 
 
 def _read_plain(folder: Path) -> bytes:
@@ -465,7 +376,7 @@ def _drop_leftover_plain(folder: Path) -> None:
 async def unlock_for_gateway(folder: Path, wait_s: Optional[float] = None) -> None:
     """Open the key file for the gateway: once per process, off the event loop, shared by every profile's
     adapter. Returns at once without a PIN. Raises KeyFileError when it was refused (remembered: no adapter asks
-    again, so a wrong YubiKey PIN uses one try per start) and Pending while a person is still awaited."""
+    again) and Pending while a person is still awaited."""
     if not (folder / SEALED_FILE).exists():
         return
     holder, name = _holder(), str(folder.resolve())
@@ -571,7 +482,7 @@ def _put_sealed(folder: Path, data: bytes, master: bytearray, check: Callable[[b
     _step("new_written")
     try:
         again = check(new.read_bytes())
-    except BaseException:  # refused (a wrong YubiKey PIN, no touch) or interrupted: the old file stays as it is
+    except BaseException:  # refused or interrupted: the old file stays as it is
         new.unlink(missing_ok=True)
         raise
     try:
@@ -588,12 +499,12 @@ def _put_sealed(folder: Path, data: bytes, master: bytearray, check: Callable[[b
     _step("synced")
 
 
-def _current_master(folder: Path, pin: Optional[bytearray], device: Any) -> bytearray:
+def _current_master(folder: Path, pin: Optional[bytearray]) -> bytearray:
     """The master key for a change, from the sealed file (with the PIN) or from the plain one."""
     if (folder / SEALED_FILE).exists():
         if pin is None:
             raise KeyFileError("pin_required", "the key file is sealed with a PIN and none was given.")
-        return unlock(folder, pin, device)
+        return unlock(folder, pin)
     raw = (folder / PLAIN_FILE).read_bytes() if (folder / PLAIN_FILE).exists() else _read_plain(folder)
     if len(raw) != crypto.KEY_BYTES:
         raise KeyFileError("key_file_damaged", f"the key file {PLAIN_FILE} is damaged: it does not hold a key. "
@@ -601,69 +512,35 @@ def _current_master(folder: Path, pin: Optional[bytearray], device: Any) -> byte
     return bytearray(raw)
 
 
-def change(folder: Path, pin: Optional[bytearray], fresh: Callable[[Optional[bytearray]], bytearray],
-           yubikey: Optional[bool] = None, device: Any = None) -> str:
-    """Seal the master key again: set the PIN (``pin`` None: none is set yet), change it, or with ``yubikey``
-    turn the second factor on or off under the same PIN. ``fresh`` gives the new PIN once the old one opened the
-    file (not called when only the second factor changes). The master key stays the same. A file with a YubiKey
-    needs it once, to open the old file, and the new file keeps it. Returns the state afterwards
-    (``pin`` or ``pin+yubikey``). Refused, and nothing changed, when anything fails before the new file opened."""
+def change(folder: Path, pin: Optional[bytearray], fresh: Callable[[Optional[bytearray]], bytearray]) -> None:
+    """Seal the master key again: set the PIN (``pin`` None: none is set yet) or change it. ``fresh`` gives the
+    new PIN once the old one opened the file. The master key stays the same. Refused, and nothing changed, when
+    anything fails before the new file opened."""
     with _change_lock(folder):
-        sealed = (folder / SEALED_FILE).exists()
-        if not sealed and yubikey:
-            raise KeyFileError("no_pin", "a YubiKey is the second factor of a PIN: set a PIN first.")
         master: Optional[bytearray] = None
-        secret: Optional[bytearray] = None
         chosen: Optional[bytearray] = None
-        own = False
         try:
-            had = sealed and parse((folder / SEALED_FILE).read_bytes())["second_factor"] is not None
-            wants = had if yubikey is None else yubikey
-            if yubikey is not None and yubikey == had:
-                raise KeyFileError("yubikey_unchanged", f"the YubiKey is already {'on' if had else 'off'}. "
-                                                        "Nothing was changed.")
-            if (had or wants) and device is None:
-                device, own = _device(), True
-            master = _current_master(folder, pin, device)
+            master = _current_master(folder, pin)
             _step("old_opened")
-            chosen = pin if yubikey is not None else fresh(pin)
-            data, secret = seal_master(master, chosen, device.public_key() if wants else None)
-
-            def check(raw: bytes) -> bytearray:
-                """Open the new file from the disk, the way the next start will."""
-                if not (wants and not had):
-                    # No YubiKey, or one that just opened the old file: the secret computed for its public
-                    # key is used, so the change needs the YubiKey once.
-                    return open_sealed(raw, chosen, secret)
-                # Turned on: the YubiKey itself opens the new file (its PIN, a touch) before the old one is
-                # replaced, which proves that the device holds the key the file was sealed for.
-                proof = _factor_secret(parse(raw), device)
-                try:
-                    return open_sealed(raw, chosen, proof)
-                finally:
-                    wipe(proof)
-
-            _put_sealed(folder, data, master, check)
+            chosen = fresh(pin)
+            data = seal_master(master, chosen)
+            # The new file is opened from the disk, the way the next start will, before it replaces the old one.
+            _put_sealed(folder, data, master, lambda raw: open_sealed(raw, chosen))
             if (folder / PLAIN_FILE).exists():  # the PIN was set: the plain key is overwritten, then deleted
                 _wipe_file(folder / PLAIN_FILE)
                 _step("plain_removed")
                 _sync_folder(folder)
-            return "pin+yubikey" if wants else "pin"
         finally:
-            wipe(master, secret)
-            if chosen is not pin:
-                wipe(chosen)
-            if own:
-                device.close()
+            wipe(master, chosen)
 
 
-def remove(folder: Path, pin: bytearray, device: Any = None) -> None:
-    """Remove the PIN (and the YubiKey): the master key becomes the plain file ``master.key`` again. The plain
+def remove(folder: Path, pin: bytearray) -> None:
+    """Remove the PIN: the master key becomes the plain file ``master.key`` again. The plain
     file is in place, complete, before the sealed one is deleted."""
     with _change_lock(folder):
         if not (folder / SEALED_FILE).exists():
             raise KeyFileError("no_pin", "no PIN is set. Nothing was changed.")
-        master = unlock(folder, pin, device)
+        master = unlock(folder, pin)
         try:
             _step("old_opened")
             new = folder / (PLAIN_FILE + NEW_SUFFIX)
