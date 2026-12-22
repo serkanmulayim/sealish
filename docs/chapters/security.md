@@ -57,6 +57,8 @@ Threats are grouped by where the attacker is. Each row: the threat, the protecti
 | Can break elliptic-curve cryptography (ECC), now or later | [2.6](#26-an-attacker-who-can-break-elliptic-curve-cryptography) |
 | Controls a model Hermes uses (language, speech-to-text, text-to-speech), or what Hermes's tools may do | Not covered: [out of scope](#5-out-of-scope) |
 
+What each protection rests on, by what is broken or obtained: [2.7](#27-what-each-protection-rests-on).
+
 ### 2.1 On the network path
 
 | Threat | Protection | Detail |
@@ -65,7 +67,12 @@ Threats are grouped by where the attacker is. Each row: the threat, the protecti
 | Changes, moves or replays a message | Each blob is bound to its conversation, message, sender and type (AAD); a changed or moved blob does not decrypt | [Encryption](encryption-and-pairing-protocol.md#3-encryption) |
 | Reads ids, sizes or timing | HTTPS; the app trusts only Sealish's certificate (fingerprint in the QR). On the HTTPS proxy route the proxy sees these, not content | [Overview](encryption-and-pairing-protocol.md#1-overview) |
 | Forges, changes or replays a request (e.g. an approval answer) | Every request is signed by the device and carries the [MAC](encryption-and-pairing-protocol.md#the-request-mac) of its request key; Sealish refuses unknown, changed, stale (±5 min) and repeated ones. No secret travels | [Signed requests](encryption-and-pairing-protocol.md#6-signed-requests-and-responses) |
+| Replays a request after Sealish was restarted | Refused like every repeated one: the used nonces are in Sealish's database (`deployment.db`), for 10 minutes, twice the time a request is accepted in | [Signed requests](encryption-and-pairing-protocol.md#6-signed-requests-and-responses) |
 | Forges or replays a response | Every response is signed by Sealish, carries the MAC of the device's request key, and is bound to the request's nonce | [Signed requests](encryption-and-pairing-protocol.md#6-signed-requests-and-responses) |
+| Changes the protocol version of a request | Not protected: `X-SSMP-Protocol` is not in the signed string. The phone gets a signed 426 and shows that an update is needed | [Refusals](encryption-and-pairing-protocol.md#refusals) |
+| Changes what `health` says before pairing | Not protected: that answer is not signed. The mode of a pairing comes from the QR, not from `health` | [Passphrase](encryption-and-pairing-protocol.md#passphrase) |
+| Sends wrong MACs in a device's name (its id is readable in the headers) | A right MAC always passes. The device's 10 wrong MACs of a minute are used up: a device that is behind a [passphrase change](encryption-and-pairing-protocol.md#a-passphrase-change) gets 429 in place of the salt while this lasts | [The request MAC](encryption-and-pairing-protocol.md#the-request-mac) |
+| Sends a recorded `passphrase_changed` refusal again, as the answer to a later request | Not protected: the sealed salt is bound to the device only. A phone that follows a salt of an earlier passphrase makes a wrong request key, and pairs again | [A passphrase change](encryption-and-pairing-protocol.md#a-passphrase-change) |
 
 ### 2.2 At pairing
 
@@ -84,6 +91,7 @@ Threats are grouped by where the attacker is. Each row: the threat, the protecti
 | A copy of the app's data, without the phone | The device keys are in the phone's key store, or saved encrypted by a key that stays in it; the saved KEKs likewise. A copy cannot sign requests, unlock new KEKs or open the chats kept on the phone | [On the phone](encryption-and-pairing-protocol.md#keys-on-the-phone) |
 | Malware that fully controls the unlocked phone | It can use the keys while it runs there. On Android it can also copy the software keys. `hermes sealish revoke <id>` stops its entry; `hermes sealish rotate-keys --relock` then takes the KEKs it holds out of use ([which one when](revoke-rotate-relock.md#2-which-one-when)) | [On the phone](encryption-and-pairing-protocol.md#keys-on-the-phone) |
 | A lost phone | `hermes sealish revoke <id>` locks it out at once. `hermes sealish rotate-keys --relock` then seals everything stored and everything new with a KEK the phone never gets, and deletes the KEKs it holds. What the phone already received stays readable on it | [Revoke, rotate, relock](revoke-rotate-relock.md#2-which-one-when) |
+| A lost phone, after the passphrase was changed | It is kept out only while its holder does not know the new passphrase: the phone is given the new salt and tests 10 guesses a minute. A revoked phone gets no salt, so it is revoked first | [Revoke, rotate, relock](revoke-rotate-relock.md#2-which-one-when) |
 
 ### 2.4 Holding a copy of Sealish's folder
 
@@ -128,16 +136,12 @@ key, so [a passphrase change](encryption-and-pairing-protocol.md#a-passphrase-ch
 and each phone asks for the new passphrase once, without pairing again.
 
 **If the post-quantum algorithms are broken too.** With a passphrase, what was recorded of a phone paired with
-PQC stays closed, because Argon2id, HKDF, HMAC and AES-256-GCM are not public-key cryptography:
+PQC stays closed, because Argon2id, HKDF, HMAC and AES-256-GCM are not public-key cryptography
+([what each protection rests on](#27-what-each-protection-rests-on)).
 
-| Recorded | Why it stays closed |
-|---|---|
-| A pairing | Its boxes need the passphrase key |
-| A key delivery (`GET /v1/keys`) | Its lock needs the [delivery key](encryption-and-pairing-protocol.md#keys-from-the-device-secret) of the device secret, and the device secret needs the recorded pairing, the passphrase and its salt |
-| A request or a response | Forging one needs the request key, made from the device secret and the passphrase key |
-
-- All of it rests on the passphrase then: with the salt and one recorded token, guesses are tested without
-  Sealish, at one Argon2id each. Make the passphrase [complex and long](setup.md#3-pairing).
+- All of it rests on the passphrase and the secrecy of its salt then. The salt is the same in every QR until
+  the passphrase is changed. With the salt and one recorded token, guesses are tested without Sealish, at one
+  Argon2id each. Make the passphrase [complex and long](setup.md#3-pairing).
 - Not covered: a Sealish without a passphrase (the device secret is then made from the key agreements alone),
   and a phone paired with P-256 (below).
 - A later protocol version can add a mode with new algorithms next to the two
@@ -165,6 +169,48 @@ What stays exposed to this attacker:
 
 Content itself is AES-256-GCM in both modes; a quantum computer leaves AES-256 at about 128-bit strength
 (Grover's algorithm).
+
+### 2.7 What each protection rests on
+
+**Public-key algorithms** here are the key agreements (ECDH on P-256, ML-KEM-1024) and the signatures (ECDSA on
+P-256, ML-DSA-87). The passphrase key `p`, the device secret `d` and the request key `r` are defined in
+[keys](encryption-and-pairing-protocol.md#2-keys). The diagram and the table are for a phone paired with PQC, on a Sealish with a passphrase.
+
+```mermaid
+flowchart LR
+    Q["QR: salt"] --> P["p"]
+    W["Passphrase, typed"] --> P
+    X["Key agreement of the pairing<br/>(ECDH and ML-KEM)"] --> D["d"]
+    P --> D
+    D --> R["r"]
+    P --> R
+    R --> M["MAC"]
+    S["Signatures<br/>(ECDSA and ML-DSA)"] --> A["A request or a response<br/>is accepted"]
+    M --> A
+    Y["Key agreement of a key delivery<br/>(ECDH and ML-KEM)"] --> K["KEKs"]
+    D --> K
+    K --> E["DEKs and file keys"]
+    E --> C["Content is read"]
+```
+
+A request or a response needs the signatures and the MAC, and the MAC needs no public-key algorithm. Reading
+content needs the KEKs, and their lock needs the key agreement of the delivery and `d`
+([key delivery](encryption-and-pairing-protocol.md#key-delivery-in-post-quantum-mode)). Neither content nor a request rests on public-key
+algorithms alone.
+
+| Broken or obtained | Content | Requests and responses |
+|---|---|---|
+| ECC | Not readable (ML-KEM) | Not forged (ML-DSA, MAC) |
+| ECC and ML-KEM | Not readable while `d` is not known: a recorded key delivery also needs it | Not forged |
+| ECC and ML-DSA | Not readable | Not forged (MAC) |
+| Every public-key algorithm | Not readable while `d` is not known: `d` needs a recorded pairing, the passphrase and the salt | Not forged while `d` is not known |
+| Every public-key algorithm, a recorded pairing, the salt and the passphrase | **Readable** from a recorded key delivery | Forged |
+| A phone's `d` and `r` alone | Not readable: a key delivery also needs both key agreements | Not forged: a request also needs the signatures of the phone's keys |
+| One KEK, from any device, at any time | Everything sealed with it, stored or recorded, is readable | Not forged |
+
+- Without a passphrase, `d` is made from the key agreement of the pairing alone: whoever breaks every public-key
+  algorithm and recorded the pairing computes it.
+- A phone paired with P-256 rests on ECC and `d`: [the weak link](#26-an-attacker-who-can-break-elliptic-curve-cryptography).
 
 ## 3. Keys
 
