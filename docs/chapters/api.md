@@ -28,7 +28,8 @@
 - **Protocol version**: an integer. The app sends the one it speaks as `X-SSMP-Protocol: <n>` on every request
   except `health`. `health` lists what Sealish serves: `protocol: {min, max, deprecated}`. Outside `min`..`max`,
   requests get 426 with `app_outdated` (update the app) or `server_outdated` (update Sealish); a version in
-  `deprecated` still works, and the app shows that it should be updated.
+  `deprecated` still works, and the app shows that it should be updated. The header is
+  [not part of the signed string](encryption-and-pairing-protocol.md#6-signed-requests-and-responses).
 
 ## 2. Endpoints
 
@@ -203,5 +204,6 @@ Errors: HTTP status plus `{"error": {"code", "message"}}`; `unauthorized` for a 
 | Wrong MACs | 10 per minute per device; more get 429 (the right MAC is never limited) |
 | Pairing code | 8 characters from 30 (≈ 39 bits), 5 minutes, single use; a new code ends the earlier ones |
 | Signed request time | within 5 minutes of Sealish's clock |
+| Protocol version check | `pq-keys` and `pair`: before the token. Signed requests: after the MAC and the signatures, and its 426 is then signed; with a wrong MAC or signature the 426 is not signed ([order of the checks](encryption-and-pairing-protocol.md#refusals)). `health` is not checked |
 
 [← Docs index](../index.md)

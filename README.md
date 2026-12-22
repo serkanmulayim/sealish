@@ -2,39 +2,21 @@
 
 [![Tests](https://github.com/serkanmulayim/sealish/actions/workflows/tests.yml/badge.svg)](https://github.com/serkanmulayim/sealish/actions/workflows/tests.yml)
 
-A [Hermes Agent](https://github.com/NousResearch/hermes-agent) platform plugin that serves chat apps directly from
-the Hermes gateway, with no backend in between. It speaks SSMP (the Sealwing Secure Messaging Protocol), so any app
-that speaks SSMP can use it; the [Sealwing app](https://github.com/serkanmulayim/sealwing-app) (Android, iOS, macOS) is
-the first. SSMP is specified in the [Sealwing agent](https://github.com/serkanmulayim/sealwing)'s documentation
-(`docs/protocol/`).
+Sealish is a [Hermes Agent](https://github.com/NousResearch/hermes-agent) plugin. A chat app on your phone talks
+to your Hermes through it, with no server in between.
 
 ```mermaid
 flowchart LR
-    App["App"] -- "SSMP:<br/>HTTPS (pinned) + a second encryption layer" --> Sealish["Sealish<br/>(in the Hermes gateway)"]
+    App["App"] -- "SSMP:<br/>HTTPS + a second encryption layer" --> Sealish["Sealish<br/>(in the Hermes gateway)"]
     Sealish --> P1["Profile A"]
     Sealish --> P2["Profile B"]
 ```
 
-- Messages, chat names and files are encrypted between the app and Sealish (AES-256-GCM), in addition to pinned
-  HTTPS or an HTTPS proxy such as Cloudflare Tunnel. Sealish decrypts them and passes them to Hermes and to the
-  model provider.
-- QR pairing, with an optional passphrase; every call signed by a key held in the phone's hardware, every answer
-  signed by Sealish; revoke any device at once.
-- Post-quantum cryptography (PQC) for every phone that supports it (Android 17+, iOS 26+): ML-KEM-1024 and
-  ML-DSA-87 next to P-256 for pairing, key delivery and signatures. Other phones are refused; a setup setting
-  lets them pair with elliptic-curve cryptography alone (ECC, P-256) from the same QR
-  ([the two modes](docs/chapters/encryption-and-pairing-protocol.md#the-two-modes)).
-- What Sealish stores is encrypted, and its master key is on disk only sealed under a PIN that setup asks for
-  ([why](docs/chapters/security.md#41-why-the-pin-exists)).
-- One listener per Hermes, shared by every served profile; each profile keeps its own chats. A phone can be
-  [assigned some profiles only](docs/chapters/setup.md#31-profiles-of-a-phone).
-- Sync with no loss while offline, delivery status, typing, approval and question cards, files both ways.
-- A home chat for cron results (`deliver: sealish`) and `hermes send --to sealish`.
-- Optional [notifications through your own ntfy server](docs/chapters/notifications.md): one fixed text, nothing
-  from a chat.
-- Voice messages, transcribed by Hermes's own speech-to-text; slash-command pickers (`/model`, `/reasoning`) as cards.
-
-**Status:** early development.
+| | |
+|---|---|
+| **Protocol** | SSMP, the Sealwing secure messaging protocol: [encryption and pairing](docs/chapters/encryption-and-pairing-protocol.md), [API](docs/chapters/api.md). Any app that speaks it can connect |
+| **App** | The Sealwing app (Android, iOS, macOS) is the first |
+| **Status** | Early development |
 
 ## Install
 
@@ -47,8 +29,42 @@ hermes gateway restart
 hermes sealish pair                              # QR for your app (one use, 5 minutes)
 ```
 
-Docs: [setup](docs/chapters/setup.md), [encryption and pairing protocol](docs/chapters/encryption-and-pairing-protocol.md),
-[optional dependencies](docs/chapters/optional-dependencies.md), [notifications](docs/chapters/notifications.md), [API](docs/chapters/api.md), [security](docs/chapters/security.md), [testing](docs/chapters/testing.md).
+Every step and every command: [setup](docs/chapters/setup.md).
+
+## What it does
+
+**Security**
+
+| | |
+|---|---|
+| Encryption | Messages, chat names and files are encrypted between the app and Sealish (AES-256-GCM), inside HTTPS. Sealish decrypts them and passes them to Hermes and to the model provider |
+| HTTPS | A certificate that the app pins, or an HTTPS proxy such as Cloudflare Tunnel |
+| Pairing | By QR, with an optional passphrase. A device is revoked at once |
+| Signatures | Every request is signed by a key held in the phone's hardware, every answer by Sealish |
+| Post-quantum cryptography | ML-KEM-1024 and ML-DSA-87 next to P-256, for pairing, key delivery and signatures, on every phone that supports them (Android 17+, iOS 26+). Other phones are refused, unless a setup setting lets them pair with P-256 alone ([the two modes](docs/chapters/encryption-and-pairing-protocol.md#the-two-modes)) |
+| Stored data | Encrypted. The master key is on disk only sealed under a PIN that setup asks for ([why](docs/chapters/security.md#41-why-the-pin-exists)) |
+
+**Chat**
+
+| | |
+|---|---|
+| Profiles | One listener per Hermes, shared by every served profile; each profile keeps its own chats. A phone can be [assigned some profiles only](docs/chapters/setup.md#31-profiles-of-a-phone) |
+| Messages | Sync with no loss while offline, delivery status, typing, files both ways |
+| Cards | Approvals, questions, and slash-command pickers (`/model`, `/reasoning`) |
+| Voice messages | Transcribed by Hermes's own speech-to-text |
+| From Hermes | A home chat for cron results (`deliver: sealish`) and `hermes send --to sealish` |
+| Notifications | Optional, [through your own ntfy server](docs/chapters/notifications.md): one fixed text, nothing from a chat |
+
+## Docs
+
+| Document | What it covers |
+|---|---|
+| [Setup](docs/chapters/setup.md) | Commands, setup by connection, pairing, removal, the PIN |
+| [Encryption and pairing protocol](docs/chapters/encryption-and-pairing-protocol.md) | Keys, encryption, pairing, signed requests, key rotation, devices |
+| [API](docs/chapters/api.md) | The requests an app sends |
+| [Security](docs/chapters/security.md) | Threats by attacker position, the keys, the key file |
+| [Notifications](docs/chapters/notifications.md) | Notifications through ntfy |
+| [All documents](docs/index.md) | The full list |
 
 ## License
 

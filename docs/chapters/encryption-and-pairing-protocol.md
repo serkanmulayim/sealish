@@ -17,7 +17,8 @@
   is in the pairing QR (pinning), with no certificate authority or host name check. On the
   [HTTPS proxy route](setup.md#2-setup), flagged in the QR, HTTPS ends at the proxy and apps
   check its certificate against public certificate authorities and the host name instead (the proxy's settings
-  decide the TLS version towards the app).
+  decide the TLS version towards the app). Content stays encrypted and every request and response stays signed,
+  so the proxy cannot read or forge them. Changing to or from this route means pairing again.
 - Inside HTTPS, message bodies, conversation titles and files are encrypted a second time, between
   the app and Sealish ([section 3](#3-encryption)).
 - Every request after pairing is signed by keys of the phone ([where they are kept](#keys-on-the-phone)), and every response by Sealish
@@ -26,7 +27,8 @@
   ([the request MAC](#the-request-mac)). It uses no public-key algorithm, so it still holds when the signature
   algorithms are broken.
 - Optionally, pairing also needs a passphrase that the user types in the app; it is mixed into the pairing keys
-  and never sent ([passphrase](#passphrase)).
+  and the request key, and never sent ([passphrase](#passphrase)). A [passphrase change](#a-passphrase-change)
+  replaces every device's request key: a paired app asks for the new passphrase and goes on without pairing again.
 - The requests themselves are listed in the [API](api.md).
 
 ### The two modes
@@ -273,6 +275,7 @@ refuses the QR and asks for an update. A Hermes without the algorithms prints th
 | `epk` | a one-time **public** key on the wire: `e`'s in the request, `s`'s in the response |
 | `es`, `ee` | shared secrets: `es = ECDH(e, k)`, `ee = ECDH(e, s)`; computed by both sides, never sent |
 | `p` | the passphrase key ([passphrase](#passphrase)); empty when Sealish has no passphrase |
+| `d`, `r` | the device secret and the request key ([keys](#2-keys)) |
 | `device_id` | Sealish's random id for this app; each paired app has its own |
 | box | one AES-256-GCM sealed blob (`IV \| ciphertext \| tag`, base64url) |
 
@@ -394,7 +397,7 @@ The passphrase is optional. It protects three things:
 |---|---|---|
 | 1 | The pairing boxes: a QR alone cannot pair | The passphrase key `p` is mixed into the keys that seal the pairing request and the pairing answer, in [either mode](#the-two-modes). A request sealed without `p` cannot be opened: `bad_passphrase`, counted like a wrong code |
 | 2 | The unsigned requests `health`, `pq-keys` and `pair` | They need a token that is made for one request (below). Without it Sealish answers 403 `passphrase_required` before a pairing attempt is counted, so a caller without the passphrase can't use up pairing attempts or codes |
-| 3 | The [request key](#the-request-mac) of every paired device | The current `p` is in it, next to the device secret. Someone who recorded the pairing and later breaks its public-key algorithms still cannot compute the request key without the passphrase, and [a change](#a-passphrase-change) replaces every request key |
+| 3 | The [request key](#the-request-mac) of every paired device | The `p` of the pairing is the last secret mixed into the device secret, and the current `p` is in the request key. Someone who recorded the pairing and later breaks its public-key algorithms still cannot compute the request key without the passphrase, and [a change](#a-passphrase-change) replaces every request key |
 
 **The token** of an unsigned request is three headers, the same in [either mode](#the-two-modes):
 
@@ -412,6 +415,11 @@ The passphrase is optional. It protects three things:
 - A wrong token gets 403 `passphrase_required`. Wrong tokens are limited: after 10 in a minute, from anywhere,
   further wrong ones get 429 `rate_limited`. The right token and a request without a token are not limited.
 - Sealish records a nonce only after the token was right.
+- The token key `HKDF(p, "api-token")` is made with HKDF-SHA256 and salt `ssmp/v1` in both modes.
+- The token proves the request only. The answers to these three requests carry no signature and no MAC: the
+  keys of `pq-keys` are checked against the fingerprint, the answer of `pair` opens only with the secrets of that
+  pairing, and nothing proves what `health` says before pairing.
+- Without a passphrase these three requests need no token, and anyone who reaches the port can send them.
 
 It encrypts nothing that is stored: KEKs, DEKs, messages and files do not depend on it. A paired app keeps
 neither the passphrase, `p` nor the salt; it keeps its device secret and its request key, and signs `health`
@@ -478,6 +486,13 @@ sequenceDiagram
 - Wrong MACs are limited for each device: after 10 in a minute, further wrong ones get 429 `rate_limited`. The
   right MAC is never limited. So a device that is behind tests at most 10 guesses a minute through Sealish.
 - A passphrase change changes no KEK and nothing that is stored.
+- A passphrase change keeps a device out only while the new passphrase is not typed on it: every device that
+  is not revoked is given the new salt, and tests 10 guesses a minute. A lost phone is
+  [revoked](revoke-rotate-relock.md#2-which-one-when) before the passphrase is changed.
+- The sealed salt is bound to the device, not to a request or a time: the same box is a valid `salt` for every
+  request of that device.
+- The app replaces its request key when the passphrase is typed, before an answer proves the new one. A device
+  that is up to date and holds a wrong request key gets `bad_mac`, without a salt, and pairs again.
 
 ## 5. Key delivery
 
@@ -490,6 +505,21 @@ In P-256 mode `wrap` is made from the agreement key alone: the passphrase key, t
 key are not in it. In [post-quantum mode](#key-delivery-in-post-quantum-mode) a key from the device secret is in
 it. The answer that carries a delivery is signed and has the MAC, as every answer. A delivery inside a pairing
 answer is also inside that answer's box, whose key has `p` in it.
+
+### One key set
+
+SSMP has two kinds of server: one with one set of KEKs, and one with a set per profile. Sealish has one key set.
+
+| | Sealish |
+|---|---|
+| KEKs | One set, used by every [profile](api.md#1-basics) |
+| Content of the pairing answer's box | `device_id` and a key delivery |
+| Request for a key delivery | `GET /v1/keys`; there is no `GET /v1/p/{p}/keys` |
+| `kek` in a `sync` answer, the `keys` event, 409 `old_key` | Sealish's current KEK |
+| A [rotation](#7-key-rotation) or relock | For every profile at once |
+
+An app learns the kind from the pairing answer: a box with `keys` is from a server with one key set. It keeps
+the kind with the pairing.
 
 ### Key delivery in post-quantum mode
 
@@ -544,6 +574,10 @@ The request and response strings above are those of [P-256 mode](#the-two-modes)
 
 `health` (without the device headers), `pq-keys` and `pair` are not signed.
 
+- `X-SSMP-Protocol` ([protocol version](api.md#1-basics)) is not part of the signed string.
+- Sealish keeps a used nonce for 10 minutes, twice the time it accepts a request in. It keeps them in its
+  database (`deployment.db`), so a request is not accepted a second time after a restart.
+
 ### The request MAC
 
 The MAC is an HMAC of the same string that the signature covers. It adds no field: the method, the path, the
@@ -564,7 +598,11 @@ the device id. Neither `d` nor `r` is ever sent. A hash of the string without a 
   401 `unauthorized` for a device without a device secret (it pairs again). None of them is [signed](#refusals).
 - The app accepts a response only with a valid MAC and valid signatures.
 - Someone who breaks every signature algorithm still cannot compute the MAC without `r`. With a
-  [passphrase](#passphrase), `r` also holds when the key agreement of the pairing is broken.
+  [passphrase](#passphrase), its key is in `d` and in `r`, so this also holds when the key agreement of a
+  recorded pairing is broken, as long as the passphrase is not known.
+- `r` differs per device, because the one-time keys of its pairing are in `d`: someone who knows the passphrase
+  cannot compute any device's `r`, and a lost phone holds its own `d` and `r` only, not the passphrase and not
+  another device's.
 - Sealish keeps `d` encrypted with its master key and makes `r` for each request; `r` is not stored. A revoked
   device's `d` stays, so its refusal can be checked.
 
@@ -587,11 +625,60 @@ refusal with a nonce of their choice and hand it to a phone as the response to t
 | 413 `too_big` | refused before the body is read, so before the signature check | no |
 | 426 | protocol not served, request signature not valid | no |
 
+The order of the checks in Sealish. A refusal before the step marked "valid" is not signed; one after it is
+signed and has the MAC.
+
+```mermaid
+flowchart TD
+    A[Request] --> C{pq-keys, pair, or health<br/>without X-SSMP-Device?}
+    C -->|yes| N{Protocol served?<br/>health: not checked}
+    N -->|no| N1[426]
+    N -->|yes| P{Passphrase set?}
+    P -->|no| T4
+    P -->|yes| T{Token sent?}
+    T -->|no| T1[403 passphrase_required]
+    T -->|yes| S{Body within the size limit?}
+    S -->|no| S1[413 too_big]
+    S -->|yes| R{Token right?}
+    R -->|no| R1[403 passphrase_required<br/>429 after 10 wrong in a minute]
+    R -->|yes| T2{Time within 5 min,<br/>nonce new?}
+    T2 -->|no| T3[401 bad_time, replayed]
+    T2 -->|yes| T4[The request runs;<br/>the answer is not signed]
+    C -->|no| D{Headers complete,<br/>device known?}
+    D -->|no| D1[401 unauthorized]
+    D -->|yes| B{Body within the size limit?}
+    B -->|no| B1[413 too_big]
+    B -->|yes| M{ML-DSA signature and MAC sent,<br/>device secret kept?}
+    M -->|no| M1[401 pq_signature_required,<br/>mac_required, unauthorized]
+    M -->|yes| E{MAC right?}
+    E -->|no| F{10 wrong MACs<br/>this minute?}
+    F -->|yes| F1[429 rate_limited]
+    F -->|no| G{Device up to date<br/>with the passphrase?}
+    G -->|yes| G1[401 bad_mac]
+    G -->|no, revoked| G2[401 unauthorized]
+    G -->|no| G3[401 passphrase_changed<br/>with the sealed salt]
+    E -->|yes| H{Signatures right?}
+    H -->|no| H1[401 bad_signature]
+    H -->|yes: valid| K{Protocol served?<br/>health: not checked}
+    K -->|no| K1[426, signed]
+    K -->|yes| I{Revoked?}
+    I -->|yes| I1[401 unauthorized, signed]
+    I -->|no| J{Time within 5 min,<br/>nonce new?}
+    J -->|no| J1[401 bad_time, replayed, signed]
+    J -->|yes| L[The request runs;<br/>the answer is signed]
+```
+
+A request with the device headers whose protocol is not served gets 426, not signed, in place of each 401 and
+429 before the step marked "valid".
+
 What the app does:
 
 - **Revoked** only for a signed `unauthorized` whose `error.device` is its own device id. It then deletes its
   cached chats and files of that Hermes and stops asking until it is paired again.
 - `bad_time`: it corrects its clock with `server_time` and retries once.
+- `passphrase_changed` whose `salt` opens with its device secret: it asks for the new passphrase, makes the
+  request key again and repeats the request ([a passphrase change](#a-passphrase-change)). A `salt` that does
+  not open is treated like every other unsigned response.
 - Every other refusal, and every unsigned response: shown as a problem and retried later. Nothing is deleted.
 
 ```mermaid
