@@ -3,9 +3,10 @@
 Every symmetric step is AES-256-GCM with a 12-byte random IV and a 16-byte tag; a sealed blob is
 ``IV | ciphertext | tag``. AAD strings bind each blob to its place (see docs/chapters/encryption-and-pairing-protocol.md#3-encryption) and
 are rebuilt by both sides, never sent. Pairing: P-256 ECDH (the app's ephemeral key with the server's static key
-from the QR, then with a server ephemeral key) and HKDF-SHA256; an optional passphrase (PBKDF2) is mixed into both
+from the QR, then with a server ephemeral key) and HKDF-SHA256; an optional passphrase (Argon2id) is mixed into both
 pairing keys, so a QR alone cannot pair. Post-quantum mode (optional, per device) adds ML-KEM-1024 to every key
-agreement and ML-DSA-87 to every signature, derives with HKDF-SHA384, and names its strings ``ssmp/v2``.
+agreement and ML-DSA-87 to every signature, derives with HKDF-SHA384, and names its strings ``ssmp/v2``; the lock
+of its key deliveries also has a key from the device secret in it.
 """
 
 import asyncio
@@ -28,8 +29,8 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.kdf.argon2 import Argon2id
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
-from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 from cryptography.x509.oid import NameOID
 
 V = "ssmp/v1"  # prefix of every AAD string and the HKDF salt
@@ -51,7 +52,12 @@ MLKEM_CIPHERTEXT_BYTES = 1568  # ML-KEM-1024 ciphertext
 MLDSA_PUBLIC_BYTES = 2592  # ML-DSA-87 public key
 PQ_CAPS = ("ml-kem-1024", "ml-dsa-87")  # capabilities an app lists to pair in post-quantum mode (it needs both)
 SALT_BYTES = 16  # passphrase salt
-PASSPHRASE_ITERATIONS = 600_000  # PBKDF2-HMAC-SHA256 rounds (slows down guessing)
+# The costs of the passphrase key (Argon2id). They are the protocol's: fixed here, read from no file, no setting
+# and no request, so nobody can lower them. An app derives the same key from the same numbers.
+PASSPHRASE_ARGON2_VERSION = 0x13  # Argon2 version 1.3 (RFC 9106), the only one the library computes
+PASSPHRASE_MEMORY_KIB = 65536  # memory of one derivation: 64 MiB (every guess of the passphrase needs it)
+PASSPHRASE_PASSES = 3  # passes over that memory
+PASSPHRASE_LANES = 1  # lanes
 PASSPHRASE_MIN = 8  # shortest passphrase accepted
 
 
@@ -259,10 +265,13 @@ def pair_resp_aad(app_epk: str, server_epk: str) -> str:
 
 
 def passphrase_key(passphrase: str, salt: bytes) -> bytes:
-    """The pairing passphrase as a 32-byte key: PBKDF2-HMAC-SHA256 over its NFKC form without surrounding spaces."""
+    """The pairing passphrase as a 32-byte key: Argon2id (no secret, no associated data) over the UTF-8 of its NFKC
+    form without surrounding spaces, with the protocol's fixed costs. CryptoError for a salt that is not 16 bytes."""
+    if len(salt) != SALT_BYTES:
+        raise CryptoError("bad passphrase salt")
     text = unicodedata.normalize("NFKC", passphrase).strip().encode()
-    return PBKDF2HMAC(algorithm=hashes.SHA256(), length=KEY_BYTES, salt=salt,
-                      iterations=PASSPHRASE_ITERATIONS).derive(text)
+    return Argon2id(salt=salt, length=KEY_BYTES, iterations=PASSPHRASE_PASSES, lanes=PASSPHRASE_LANES,
+                    memory_cost=PASSPHRASE_MEMORY_KIB).derive(text)
 
 
 def token_key(psk: bytes) -> bytes:
@@ -533,7 +542,7 @@ def pq_fingerprint(kem_public: bytes, dsa_public: bytes) -> bytes:
     return hashlib.sha384(kem_public + dsa_public).digest()
 
 
-def pq_hkdf(ikm: bytes, info: str) -> bytes:
+def pq_hkdf(ikm: bytes | bytearray, info: str) -> bytes:
     """HKDF-SHA384 (salt "ssmp/v2") → 32 bytes: every key derived in post-quantum mode."""
     return HKDF(algorithm=hashes.SHA384(), length=KEY_BYTES, salt=PQ_V.encode(), info=info.encode()).derive(ikm)
 
@@ -584,18 +593,42 @@ def pq_device_kek_aad(kek_id: str, device_id: str) -> str:
     return f"{PQ_V}|kek|{kek_id}|{device_id}"
 
 
-def pq_kek_wrap_key(shared: bytes, kem_secret: bytes) -> bytes:
-    """AES key that wraps KEKs for a post-quantum device: the P-256 secret and the ML-KEM secret together."""
-    return pq_hkdf(shared + kem_secret, "kek")
+def delivery_key(secret: bytes) -> bytearray:
+    """The delivery key of a post-quantum device: HKDF-SHA384 of its device secret ``secret`` with the label
+    "kek-delivery". The device secret is only ever an input to HKDF, with a label of its own for each job
+    ("request-key", "salt", "kek-delivery"), never a key itself. Returned in a buffer that the caller overwrites
+    after use ([wipe]); it is never stored."""
+    key = bytearray(KEY_BYTES)
+    # derive_into writes into the buffer: a ``bytes`` result could not be overwritten afterwards.
+    HKDF(algorithm=hashes.SHA384(), length=KEY_BYTES, salt=PQ_V.encode(), info=b"kek-delivery").derive_into(secret, key)
+    return key
 
 
-def pq_wrap_keks_for(agree_public: bytes, kem_public: bytes, device_id: str,
+def wipe(buffer: bytearray) -> None:
+    """Overwrite a key buffer with zeros, in place."""
+    buffer[:] = bytes(len(buffer))
+
+
+def pq_kek_wrap_key(shared: bytes, kem_secret: bytes, secret: bytes) -> bytes:
+    """AES key that wraps KEKs for a post-quantum device (the lock of a key delivery): HKDF-SHA384 over the P-256
+    secret, the ML-KEM secret and the delivery key of the device secret ``secret``. With the delivery key in it,
+    a recorded delivery does not open when both key agreements are broken. Both sides make the lock with this."""
+    key = delivery_key(secret)
+    ikm = bytearray(shared + kem_secret) + key
+    try:
+        return pq_hkdf(ikm, "kek")
+    finally:  # the delivery key is overwritten, here and in the HKDF input (copies inside the library are not ours)
+        wipe(key)
+        wipe(ikm)
+
+
+def pq_wrap_keks_for(agree_public: bytes, kem_public: bytes, device_id: str, secret: bytes,
                      keks: list[tuple[str, bytes]]) -> dict[str, Any]:
-    """KEKs locked to a post-quantum device's two key-agreement keys: {epk, pq: {ct}, keys: [{id, key}]}, a new
-    one-time P-256 key and a new ML-KEM ciphertext per call."""
+    """KEKs locked to a post-quantum device's two key-agreement keys and its device secret ``secret``:
+    {epk, pq: {ct}, keys: [{id, key}]}, a new one-time P-256 key and a new ML-KEM ciphertext per call."""
     eph = ec.generate_private_key(ec.SECP256R1())
-    secret, ciphertext = mlkem_encapsulate(kem_public)
-    wrap = pq_kek_wrap_key(ecdh(eph, load_public(agree_public)), secret)
+    kem_secret, ciphertext = mlkem_encapsulate(kem_public)
+    wrap = pq_kek_wrap_key(ecdh(eph, load_public(agree_public)), kem_secret, secret)
     return {"epk": b64e(public_bytes(eph)), "pq": {"ct": b64e(ciphertext)},
             "keys": [{"id": i, "key": b64e(seal(wrap, k, pq_device_kek_aad(i, device_id)))} for i, k in keks]}
 

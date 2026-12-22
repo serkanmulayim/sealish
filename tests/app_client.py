@@ -201,12 +201,14 @@ class App:
 
     def _take_keys(self, data: dict[str, Any]) -> None:
         """Unlock the KEKs of a pairing or /v1/keys answer with the key-agreement key (post-quantum: with both
-        key-agreement keys; an answer without the ML-KEM part is refused)."""
+        key-agreement keys and the delivery key of the device secret; an answer without the ML-KEM part is
+        refused)."""
         shared = self.c.ecdh(self.agree_key, self.c.load_public(self.c.b64d(data["epk"])))
         if self.pq:
             if "pq" not in data:
                 raise self.c.CryptoError("keys for a post-quantum device without the ML-KEM part")
-            wrap = self.c.pq_kek_wrap_key(shared, self.c.mlkem_decapsulate(self.kem_key, self.c.b64d(data["pq"]["ct"])))
+            wrap = self.c.pq_kek_wrap_key(shared, self.c.mlkem_decapsulate(self.kem_key, self.c.b64d(data["pq"]["ct"])),
+                                          self.device_secret)
             aad = self.c.pq_device_kek_aad
         else:
             wrap, aad = self.c.kek_wrap_key(shared), self.c.device_kek_aad

@@ -80,14 +80,29 @@ and a 32-byte output. These keys exist in both modes. "Held by Sealish" means a 
 | **Master key** | 256-bit random key | Sealish only: on disk only sealed under the [PIN](security.md#4-the-key-file), in `master.key.json`; it is never sent anywhere | Seals the KEKs, the device secrets and the device types stored in `deployment.db` |
 | **PIN key** | 256-bit key derived from the PIN with scrypt | Nobody: derived at each opening and overwritten after it | Seals the master key in `master.key.json` ([the key file](security.md#4-the-key-file)) |
 | **TLS certificate** | Self-signed certificate with a P-256 key | Sealish (`tls.pem`); the SHA-256 of the certificate is `t` in the QR | HTTPS for every request ([overview](#1-overview)) |
-| **Request key** `r` | 256-bit key derived at pairing, one per app | Sealish (sealed with its master key, in the devices table) and the app | Key of the MAC of every signed request and response ([the request MAC](#the-request-mac)) |
-| **Passphrase key** `p` | 256-bit key derived from the pairing passphrase, when one is set | Sealish (`passphrase.json`, with its salt); the app derives it at pairing and does not keep it | Mixed into the pairing keys; the token of the unsigned requests ([passphrase](#passphrase)) |
+| **Device secret** `d` | 256-bit key derived at pairing, one per app; it never changes | Sealish (sealed with its master key, in the devices table) and the app | With the passphrase key it makes the request key; it seals the salt of a [passphrase change](#a-passphrase-change); in post-quantum mode a key from it is in the lock of every [key delivery](#key-delivery-in-post-quantum-mode) ([its keys](#keys-from-the-device-secret)) |
+| **Request key** `r` | 256-bit key derived from the device secret, the current passphrase key and the device id, one per app | Sealish (which derives it for each request) and the app | Key of the MAC of every signed request and response ([the request MAC](#the-request-mac)) |
+| **Passphrase key** `p` | 256-bit key derived from the pairing passphrase, when one is set | Sealish (`passphrase.json`, with its salt); the app derives it at pairing and after a passphrase change, and does not keep it | Mixed into the pairing keys, the device secret and the request key; the token of the unsigned requests ([passphrase](#passphrase)) |
 | **One-time keys** `e`, `s`, `x` | P-256 key pairs, used once | `e`: the app; `s`, `x`: Sealish. The private half is discarded after one use; the **public** half travels as `epk` | Pairing (`e`, `s`) and KEK delivery (`x`) |
 
 The private halves of the agreement and signing keys never leave the phone's key store
 ([keys on the phone](#keys-on-the-phone)).
 [Post-quantum mode](#keys-in-post-quantum-mode) adds an ML-KEM and an ML-DSA key next to the pairing, agreement
 and signing keys; the other keys are the same in both modes.
+
+### Keys from the device secret
+
+The device secret is only ever an input to HKDF, with a label of its own for each job. It is never used as an
+encryption key or a MAC key itself, so a key of one job is of no use in another.
+
+| Label | Key | Job |
+|---|---|---|
+| `request-key` | `r = HKDF(d‖p‖device_id, "request-key")` | The [request MAC](#the-request-mac) |
+| `salt` | `HKDF(d, "salt")` | Seals the salt of a [passphrase change](#a-passphrase-change) |
+| `kek-delivery` | `dk = HKDF384(d, "kek-delivery")`, the **delivery key** | Third input of the lock of a [key delivery](#key-delivery-in-post-quantum-mode), in post-quantum mode |
+
+Sealish makes the delivery key when it seals a delivery. It is not stored, and its buffer is overwritten after
+use.
 
 ### Keys in post-quantum mode
 
@@ -142,6 +157,7 @@ flowchart LR
     M["Master key<br/>(Sealish only)"] -- "seals at rest" --> K["KEKs"]
     A["Agreement key, P-256<br/>(app key store)"] -- "receives" --> K
     AK["Device ML-KEM key<br/>(post-quantum mode)"] -- "receives, together with<br/>the agreement key" --> K
+    DS -- "a key from it is in the lock<br/>of a delivery (post-quantum mode)" --> K
     K -- "wraps" --> E["DEK / file key<br/>(one per item)"]
     E -- "encrypts" --> C["Message body, title, file"]
     S["Signing key, P-256<br/>(app key store)"] -- "signs" --> Q["Every request"]
@@ -186,7 +202,7 @@ again. This is the reason for encrypted storage; it does not protect against som
 machine ([Security](security.md#1-why-a-second-encryption-layer)).
 
 `sender` is `user` or `agent`; with it in the AAD, a reply sent back as the user's own message does not decrypt.
-Shared test vectors for app implementations: `tests/vectors.json` (built by `tests/vectors.py`). Its `refused` section lists inputs every implementation must refuse (changed, cut or mixed-up blobs, envelopes, files and pairing texts), and `file_sizes` lists files at the sizes where the chunk count changes.
+Shared test vectors for app implementations: `tests/vectors.json` (built by `tests/vectors.py`). Its `refused` section lists inputs every implementation must refuse (changed, cut or mixed-up blobs, envelopes, files and pairing texts), three locks that must not open a post-quantum [key delivery](#key-delivery-in-post-quantum-mode) and twelve keys that must not come out of the [passphrase](#passphrase); `file_sizes` lists files at the sizes where the chunk count changes. The file is the protocol's own, so it also has the vectors of live recordings, which Sealish does not serve.
 
 One test creates every kind of content (text of both sides, files, cards, statistics, a title) and checks that none of it is readable in Sealish's stored data or in any answer, that no key is stored in the clear, and that each sealed body opens only as its own message. Plain by design: ids, sender, type, status, times, profile and device names, and the value of a tapped card button. A received file is handed to Hermes decrypted, so Hermes's own media cache holds it readable ([Security](security.md)).
 
@@ -328,11 +344,13 @@ ML-KEM key pair, `D(…)` is the base64url SHA-384 of the values (as sent) joine
    post-quantum. It encapsulates to `m`: secret `pe`, ciphertext `ct2`. The response becomes
    `{epk, box, pq: {ct: ct2}}`, sealed with `HKDF384(es‖ee‖ps‖pe‖p, "pair-resp")` and AAD
    `ssmp/v2|pair|resp|<app epk>|<Sealish epk>|D(ct, pq.epk, ct2, caps joined with ",")`. The KEKs inside are locked to both of the
-   device's agreement keys ([key delivery](#5-key-delivery)).
+   device's agreement keys and to a key from the device secret of this pairing
+   ([key delivery](#key-delivery-in-post-quantum-mode)).
 4. **The app** decapsulates `ct2` with `m` to get `pe`, opens the box, keeps Sealish's ML-DSA public key for
    checking responses, and discards `e` and `m`.
 5. **Both sides** keep the device secret `d = HKDF384(es‖ee‖ps‖pe‖p, "device-secret")`; the
-   [request key](#the-request-mac) is `r = HKDF384(d‖p‖device_id, "request-key")`.
+   [request key](#the-request-mac) is `r = HKDF384(d‖p‖device_id, "request-key")`. The app then unlocks the
+   KEKs of the box: their lock needs `d`.
 
 Reading the request needs Sealish's pairing key and its ML-KEM key; reading the response also needs the two
 one-time keys. The mode is part of both AADs and of the salt, so a box of one mode does not open in the other.
@@ -400,10 +418,27 @@ neither the passphrase, `p` nor the salt; it keeps its device secret and its req
 instead (no token; the answer is signed too).
 
 **Set it** with `hermes sealish setup` or `hermes sealish passphrase`. Sealish keeps only a random 16-byte salt and
-`p = PBKDF2-HMAC-SHA256(passphrase, salt, 600000 rounds, 32 bytes)`, over the UTF-8 of the passphrase's NFKC form
-without surrounding spaces. The QR carries the salt (flag bit 1); the app asks for the passphrase and derives `p`.
-Neither the passphrase nor `p` is sent. A token does not reveal the passphrase, and guessing the passphrase from
-one also needs the salt, which is only in the QR.
+`p = Argon2id(passphrase, salt)`, over the UTF-8 of the passphrase's NFKC form without surrounding spaces:
+
+| Argon2id (RFC 9106) | Value |
+|---|---|
+| Version | 0x13 |
+| Memory | 65536 KiB (64 MiB) |
+| Passes | 3 |
+| Lanes | 1 |
+| Output | 32 bytes |
+| Secret, associated data | none |
+
+The costs are the protocol's: they are the same in both modes, they are not sent, and no setting changes them,
+so nobody can lower them. A salt of another length than 16 bytes is refused. Argon2id needs its memory for
+every guess, which makes guessing on graphics cards expensive. The QR carries the salt (flag bit 1); the app asks
+for the passphrase and derives `p`. Neither the passphrase nor `p` is sent. A token does not reveal the
+passphrase, and guessing the passphrase from one also needs the salt, which is only in the QR and, sealed, in the
+refusal of a [passphrase change](#a-passphrase-change).
+
+- The salt is the same in every QR until the passphrase is changed.
+- With the salt and one token, guesses of the passphrase are tested without Sealish: the token's string is not
+  secret. Each guess costs one Argon2id with the costs above.
 
 ### A passphrase change
 
@@ -423,7 +458,7 @@ sequenceDiagram
     I->>A: 401 passphrase_changed, salt: box(new salt)
     Note over A: opens the box with d<br/>asks for the new passphrase
     U->>A: new passphrase
-    Note over A: p = PBKDF2(passphrase, salt)<br/>r = HKDF(d‖p‖device_id, "request-key")<br/>forgets the salt and p
+    Note over A: p = Argon2id(passphrase, salt)<br/>r = HKDF(d‖p‖device_id, "request-key")<br/>forgets the salt and p
     A->>I: the request again, MAC under the new r
     I->>A: signed response
 ```
@@ -451,14 +486,40 @@ KEKs reach an app only locked to its agreement key (ECIES). For each delivery Se
 `{current, epk: x's public key, keys:[{id, key}]}`; the app computes the same `wrap` inside its key store.
 This happens in the pairing response and in `GET /v1/keys` ([key rotation](#7-key-rotation)).
 
+In P-256 mode `wrap` is made from the agreement key alone: the passphrase key, the device secret and the request
+key are not in it. In [post-quantum mode](#key-delivery-in-post-quantum-mode) a key from the device secret is in
+it. The answer that carries a delivery is signed and has the MAC, as every answer. A delivery inside a pairing
+answer is also inside that answer's box, whose key has `p` in it.
+
 ### Key delivery in post-quantum mode
 
 For a device paired in [post-quantum mode](#the-two-modes), Sealish also encapsulates to the device's ML-KEM key
-(a new ciphertext per delivery) and uses both secrets:
-`wrap = HKDF384(ECDH(x, agreement public key) ‖ ML-KEM secret, "kek")`, with AAD
+(a new ciphertext per delivery) and uses both secrets and the device's
+[delivery key](#keys-from-the-device-secret) `dk`:
+`wrap = HKDF384(ECDH(x, agreement public key) ‖ ML-KEM secret ‖ dk, "kek")`, with AAD
 `ssmp/v2|kek|<kek_id>|<device_id>` for each KEK. The result is
 `{current, epk, pq: {ct: the ML-KEM ciphertext}, keys:[{id, key}]}`. Such a device never receives the P-256
 form.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant A as App
+    participant I as Sealish
+    A->>I: GET /v1/keys (signed, with the MAC)
+    Note over I: one-time key x, (ML-KEM secret, ct) = encapsulate(device ML-KEM key)<br/>dk = HKDF384(d, "kek-delivery")<br/>wrap = HKDF384(ECDH(x, agreement key) ‖ ML-KEM secret ‖ dk, "kek")<br/>seal every KEK with wrap, overwrite dk
+    I->>A: {current, epk: x public, pq: {ct}, keys: [{id, key}]}
+    Note over A: the same wrap from its two agreement keys and its d<br/>unlock the KEKs
+```
+
+- The lock does not rest on public-key algorithms alone. Whoever records a delivery and breaks both key
+  agreements still needs the device secret, which is never sent: it takes the recorded pairing, the
+  passphrase and its salt to compute it ([passphrase](#passphrase)).
+- A delivery opens only for the device it was made for: another device has another device secret, also with
+  the same agreement keys.
+- A delivery inside a pairing answer uses the device secret of that same pairing. Both sides make the device
+  secret from the secrets of the pairing first, and the app opens the delivery after it.
+- `GET /v1/keys` uses the device secret that Sealish stored at pairing.
 
 ## 6. Signed requests and responses
 
@@ -604,7 +665,8 @@ sequenceDiagram
 ```
 
 The diagram shows P-256 mode. In post-quantum mode the request and the response carry both signatures, and the
-KEKs are also locked to the device's ML-KEM key (`pq: {ct}`).
+KEKs are also locked to the device's ML-KEM key (`pq: {ct}`) and to a key from its device secret
+([key delivery](#key-delivery-in-post-quantum-mode)).
 
 ## 8. Devices
 

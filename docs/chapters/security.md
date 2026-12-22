@@ -98,7 +98,7 @@ Threats are grouped by where the attacker is. Each row: the threat, the protecti
 | Threat | Protection | Detail |
 |---|---|---|
 | A stranger calls the API | Everything except `health`, `pq-keys` and `pair` needs a paired device's signature | [API](api.md#2-endpoints) |
-| A stranger probes Sealish or floods pairing | With a passphrase, these three requests need a token derived from it (PBKDF2 with 600000 rounds, then HKDF), and at most 10 wrong tokens a minute are compared. The token is the same each time: it stops a stranger, not someone who can read the connection | [Passphrase](encryption-and-pairing-protocol.md#passphrase) |
+| A stranger probes Sealish or floods pairing | With a passphrase, these three requests need a token derived from it (Argon2id with 64 MiB of memory, then HKDF), and at most 10 wrong tokens a minute are compared. A token passes one request: read on the path, it passes no second one | [Passphrase](encryption-and-pairing-protocol.md#passphrase) |
 | A paired device does more than chat | Not limited by Sealish: a paired device has the owner's authority in Hermes. It sends Hermes's slash commands, among them the ones that change approvals or restart and update Hermes, and it answers the approval cards that its own requests raise. It also changes two of Sealish's settings of a profile: its name in apps, and whether apps are served (never the last profile; serving it again needs the Hermes machine). Pair only your own devices, and revoke a lost one. Hermes can limit slash commands per platform (`allow_admin_from`, `user_allowed_commands`); Sealish presents every device as the same user, so such a limit would apply to all devices together | [API](api.md#2-endpoints) |
 | A paired device reaches a profile it should not | The owner [assigns](setup.md#31-profiles-of-a-phone) the device some profiles only: every other profile answers it as one that is not there, is left out of its profile list and sends it no notification. The limit is in Sealish's answers, not in the keys: all paired devices hold the same KEKs, so a device that also had a copy of another profile's `chats.db` could open it. The device's type in `hermes sealish devices` is what the device said at pairing: a label, no proof | [Profiles of a phone](setup.md#31-profiles-of-a-phone) |
 
@@ -115,22 +115,33 @@ break both. Nothing has to be turned on.
 
 | Threat, for a phone paired with PQC | Protection |
 |---|---|
-| Opens a recorded pairing or key delivery later, which gives the KEKs and so the content | Every key also depends on an ML-KEM-1024 secret |
+| Opens a recorded pairing or key delivery later, which gives the KEKs and so the content | Every key also depends on an ML-KEM-1024 secret. The lock of a key delivery also has a key from the device secret in it, which is never sent ([key delivery](encryption-and-pairing-protocol.md#key-delivery-in-post-quantum-mode)) |
 | Forges a request of the phone, or a response of Sealish | Each also carries an ML-DSA-87 signature, and both are checked. Each also carries a MAC that uses no public-key algorithm ([the request MAC](encryption-and-pairing-protocol.md#the-request-mac)) |
 | Pushes the phone down to ECC only at pairing | Its capability list is inside the sealed request and bound into the answer ([capabilities](encryption-and-pairing-protocol.md#capabilities)) |
 
-**What a passphrase adds.** The [passphrase](encryption-and-pairing-protocol.md#passphrase) key (PBKDF2, 600000
-rounds) is mixed into the keys that seal the pairing request and the pairing answer, in both modes. These boxes
-carry the phone's public keys and the KEKs. Whoever breaks the key agreement therefore still cannot open a
-recorded pairing: that also needs the passphrase and its salt, and the salt is only in the QR. The current
-passphrase key is also in every device's request key, so
-[a passphrase change](encryption-and-pairing-protocol.md#a-passphrase-change) replaces all of them, and each phone
-asks for the new passphrase once, without pairing again.
+**What a passphrase adds.** The [passphrase](encryption-and-pairing-protocol.md#passphrase) key (Argon2id, 64 MiB
+of memory for every guess) is mixed into the keys that seal the pairing request and the pairing answer, in both
+modes. These boxes carry the phone's public keys and the KEKs. Whoever breaks the key agreement therefore still
+cannot open a recorded pairing: that also needs the passphrase and its salt, and the salt is only in the QR. The
+passphrase key of the pairing is also in the device secret, and the current one is in every device's request
+key, so [a passphrase change](encryption-and-pairing-protocol.md#a-passphrase-change) replaces all request keys,
+and each phone asks for the new passphrase once, without pairing again.
 
-**If the post-quantum algorithms are broken too.** Not covered. A pairing made with a passphrase stays closed
-as described above, because PBKDF2, HKDF and AES-256-GCM are not public-key cryptography. A later protocol
-version can add a mode with new algorithms next to the two
-[modes](encryption-and-pairing-protocol.md#the-two-modes); phones then pair again.
+**If the post-quantum algorithms are broken too.** With a passphrase, what was recorded of a phone paired with
+PQC stays closed, because Argon2id, HKDF, HMAC and AES-256-GCM are not public-key cryptography:
+
+| Recorded | Why it stays closed |
+|---|---|
+| A pairing | Its boxes need the passphrase key |
+| A key delivery (`GET /v1/keys`) | Its lock needs the [delivery key](encryption-and-pairing-protocol.md#keys-from-the-device-secret) of the device secret, and the device secret needs the recorded pairing, the passphrase and its salt |
+| A request or a response | Forging one needs the request key, made from the device secret and the passphrase key |
+
+- All of it rests on the passphrase then: with the salt and one recorded token, guesses are tested without
+  Sealish, at one Argon2id each. Make the passphrase [complex and long](setup.md#3-pairing).
+- Not covered: a Sealish without a passphrase (the device secret is then made from the key agreements alone),
+  and a phone paired with P-256 (below).
+- A later protocol version can add a mode with new algorithms next to the two
+  [modes](encryption-and-pairing-protocol.md#the-two-modes); phones then pair again.
 
 **The weak link: an ECC-only phone.** A phone below Android 17 or iOS 26, or an older app version, pairs with
 P-256 alone. All paired phones share the same KEKs, so one such phone leaves **every** chat open to this

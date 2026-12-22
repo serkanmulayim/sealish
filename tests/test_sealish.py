@@ -2296,6 +2296,217 @@ def test_crypto_vectors():
     vectors.check(vectors.load_crypto(), json.loads((Path(__file__).parent / "vectors.json").read_text()))
 
 
+def _vectors():
+    """(the vectors module, a new copy of the plugin's crypto module that a test may change, the vectors file)."""
+    import vectors
+    return vectors, vectors.load_crypto(), json.loads((Path(__file__).parent / "vectors.json").read_text())
+
+
+def test_argon2_in_python_is_argon2():
+    """The Argon2 of tests/vectors.py, which makes the one key of version 0x10 in the vectors: it gives the
+    library's keys (version 0x13) for the three kinds, and the reference implementation's answers of version 0x10."""
+    import vectors
+    from cryptography.hazmat.primitives.kdf.argon2 import Argon2d, Argon2i, Argon2id
+    password, salt = b"password", b"somesalt" * 2
+    for kind, library in (("id", Argon2id), ("i", Argon2i), ("d", Argon2d)):
+        for memory, passes, lanes in ((64, 3, 1), (128, 2, 2), (256, 1, 4)):
+            want = library(salt=salt, length=32, iterations=passes, lanes=lanes, memory_cost=memory).derive(password)
+            assert vectors.argon2(kind, password, salt, memory, passes, lanes, 32) == want, (kind, memory)
+    # Version 0x10: two answers from the tests of Argon2's reference implementation (Argon2i, 2 passes, 256 KiB).
+    for lanes, want in ((1, "fd4dd83d762c49bdeaf57c47bdcd0c2f1babf863fdeb490df63ede9975fccf06"),
+                        (2, "b6c11560a6a9d61eac706b79a2f97d68b4463aa3ad87e00c07e2b01e90c564fb")):
+        assert vectors.argon2("i", password, b"somesalt", 256, 2, lanes, 32, 0x10).hex() == want
+    # The version is in the key: the same input gives another key in each version.
+    assert (vectors.argon2("id", password, salt, 64, 3, 1, 32, 0x10)
+            != vectors.argon2("id", password, salt, 64, 3, 1, 32))
+
+
+def test_the_passphrase_key_is_argon2id_with_the_protocols_costs():
+    """The passphrase key: Argon2id, version 0x13, 64 MiB, 3 passes, 1 lane, 32 bytes, over the NFKC form of the
+    passphrase without surrounding spaces. The costs are fixed in the code and no PBKDF2 is left."""
+    import inspect
+    vectors, c, v = _vectors()
+    assert (c.PASSPHRASE_ARGON2_VERSION, c.PASSPHRASE_MEMORY_KIB, c.PASSPHRASE_PASSES, c.PASSPHRASE_LANES,
+            c.KEY_BYTES, c.SALT_BYTES) == (0x13, 65536, 3, 1, 32, 16)
+    assert v["passphrase"]["argon2id"] == vectors.ARGON2ID
+    # Nothing but the passphrase and the salt goes in: no cost can be given, by a caller or by a setting.
+    assert list(inspect.signature(c.passphrase_key).parameters) == ["passphrase", "salt"]
+    source = (PLUGIN_DIR / "crypto.py").read_text()
+    assert "PBKDF2HMAC" not in source and "pbkdf2" not in source and not hasattr(c, "PASSPHRASE_ITERATIONS")
+    vectors.check_passphrase_key(c, v)
+    pp = v["passphrase"]
+    salt = bytes.fromhex(pp["salt"])
+    # Another passphrase or another salt gives another key; the letter case counts.
+    key = bytes.fromhex(pp["key"])
+    assert c.passphrase_key(pp["normalized"].lower(), salt) != key
+    assert c.passphrase_key(pp["passphrase"], bytes(16)) != key
+    with pytest.raises(c.CryptoError):
+        c.passphrase_key(pp["passphrase"], b"")
+
+
+@pytest.mark.parametrize("why", ["pbkdf2_600000", "argon2i", "argon2d", "memory_19_mib", "memory_32_mib", "passes_2",
+                                 "passes_4", "lanes_2", "lanes_4", "not_normalized", "not_trimmed"])
+def test_a_passphrase_key_made_another_way_fails_the_vectors(why):
+    """A crypto module that makes the passphrase key with PBKDF2, with another kind of Argon2, with another cost, or
+    from a passphrase that is not normalized or not trimmed: its key is the one the vectors list as refused for
+    that mistake, and the check of the vectors fails and names it."""
+    import hashlib
+    import unicodedata
+    from cryptography.hazmat.primitives.kdf import argon2
+    vectors, c, v = _vectors()
+
+    class Untrimmed(str):
+        """A text whose surrounding spaces stay."""
+
+        def strip(self, chars=None):
+            """The text as it is."""
+            return self
+
+    def other_form(normalize):
+        """A stand-in for the module's ``unicodedata`` with another ``normalize``."""
+        return type("Form", (), {"normalize": staticmethod(normalize)})
+
+    if why == "pbkdf2_600000":
+        c.passphrase_key = lambda passphrase, salt: hashlib.pbkdf2_hmac(
+            "sha256", unicodedata.normalize("NFKC", passphrase).strip().encode(), salt, 600_000, 32)
+    elif why in ("argon2i", "argon2d"):
+        c.Argon2id = {"argon2i": argon2.Argon2i, "argon2d": argon2.Argon2d}[why]
+    elif why == "not_normalized":
+        c.unicodedata = other_form(lambda form, text: text)
+    elif why == "not_trimmed":
+        c.unicodedata = other_form(lambda form, text: Untrimmed(unicodedata.normalize(form, text)))
+    else:
+        name, number = why.rsplit("_mib", 1)[0].split("_")
+        constant = {"memory": "PASSPHRASE_MEMORY_KIB", "passes": "PASSPHRASE_PASSES", "lanes": "PASSPHRASE_LANES"}
+        setattr(c, constant[name], int(number) * (1024 if name == "memory" else 1))
+    refused = {bad["why"]: bad["key"] for bad in v["refused"]["passphrase_key"]}
+    pp = v["passphrase"]
+    assert c.passphrase_key(pp["passphrase"], bytes.fromhex(pp["salt"])).hex() == refused[why] != pp["key"]
+    with pytest.raises(AssertionError, match=f"must not come out: {why}"):
+        vectors.check_passphrase_key(c, v)
+
+
+def test_a_passphrase_key_of_argon2_version_0x10_fails_the_vectors():
+    """The key of Argon2id version 0x10 is refused like the eleven above. The library has version 0x13 only, so
+    the module here is given the key itself: ``python tests/vectors.py`` computes it (half a minute, in Python)
+    and writes the same file, and test_argon2_in_python_is_argon2 checks that Argon2."""
+    vectors, c, v = _vectors()
+    refused = {bad["why"]: bad["key"] for bad in v["refused"]["passphrase_key"]}
+    assert len(refused) == 12 and len(set(refused.values()) | {v["passphrase"]["key"]}) == 13
+    c.passphrase_key = lambda passphrase, salt: bytes.fromhex(refused["version_0x10"])
+    with pytest.raises(AssertionError, match="must not come out: version_0x10"):
+        vectors.check_passphrase_key(c, v)
+
+
+@pytest.mark.parametrize("why", ["no_delivery_key", "device_secret_itself", "another_device_secret"])
+def test_a_key_delivery_locked_another_way_fails_the_vectors(why):
+    """A crypto module whose lock of a post-quantum key delivery leaves the delivery key out, uses the device secret
+    itself in its place, or uses another device's secret: the check of the vectors fails and names the mistake."""
+    vectors, c, v = _vectors()
+    if not c.pq_available():
+        pytest.skip("this Python's cryptography has no ML-KEM")
+    right = c.pq_kek_wrap_key
+    c.pq_kek_wrap_key = {
+        "no_delivery_key": lambda shared, kem, secret: c.pq_hkdf(shared + kem, "kek"),
+        "device_secret_itself": lambda shared, kem, secret: c.pq_hkdf(shared + kem + secret, "kek"),
+        "another_device_secret": lambda shared, kem, secret: right(shared, kem, vectors._hex(64, 32)),
+    }[why]
+    with pytest.raises(AssertionError, match=f"must not open it: {why}"):
+        vectors.check_delivery(c, v)
+
+
+def test_the_delivery_key_is_made_from_the_device_secret_and_overwritten():
+    """The delivery key is HKDF-SHA384 of the device secret with the label "kek-delivery" (salt "ssmp/v2"), another
+    key than the device secret and than its other keys; the lock of a delivery overwrites it after use."""
+    import hashlib
+    import hmac
+    vectors, c, v = _vectors()
+    q = v["post_quantum"]
+    secret = bytes.fromhex(q["device_secret"])
+    # HKDF written out (RFC 5869, one block of output): extract with the salt, expand with the label.
+    extracted = hmac.new(b"ssmp/v2", secret, hashlib.sha384).digest()
+    want = hmac.new(extracted, b"kek-delivery\x01", hashlib.sha384).digest()[:32]
+    key = c.delivery_key(secret)
+    assert isinstance(key, bytearray) and bytes(key) == want and want.hex() == q["kek_delivery_key"]
+    assert want not in (secret, c.request_key(secret, b"", "dev-1", True), c.pq_hkdf(secret, "salt"))
+    assert bytes(c.delivery_key(bytes(32))) != want  # another device secret, another delivery key
+    c.wipe(key)
+    assert key == bytearray(32)
+    # The lock: both agreement secrets, then the delivery key. Its buffer is zero when the lock is made.
+    made, make = [], c.delivery_key
+    c.delivery_key = lambda secret: made.append(make(secret)) or made[-1]
+    shared, kem = bytes.fromhex(v["pairing"]["es"]), bytes.fromhex(q["kek_secret"])
+    lock = c.pq_kek_wrap_key(shared, kem, secret)
+    assert lock == c.pq_hkdf(shared + kem + want, "kek") and made == [bytearray(32)]
+    for other in ((shared, kem, bytes(32)), (shared, bytes(32), secret), (bytes(32), kem, secret)):
+        assert c.pq_kek_wrap_key(*other) != lock  # each of the three inputs is in the lock
+
+
+def test_a_key_delivery_opens_only_with_the_device_secret(env, monkeypatch, capsys):
+    """A post-quantum device's key delivery, in the pairing answer and from GET /v1/keys: it opens with both
+    agreement secrets and the delivery key of that device's secret, and not without the delivery key, with the
+    device secret in its place, or with another device's secret. A P-256 device's delivery is as before. The
+    delivery key is in no file."""
+    registry, manager, tmp_path = env
+    adapter = _adapter(registry, monkeypatch, [])
+    c = _crypto(adapter)
+    if not c.pq_available():
+        pytest.skip("this Python's cryptography has no ML-KEM")
+
+    def opens(app, delivery: dict, lock: bytes, aad) -> bool:
+        """True when ``lock`` opens every KEK of a delivery for ``app``."""
+        try:
+            return all(len(c.unseal(lock, c.b64d(item["key"]), aad(item["id"], app.device_id))) == 32
+                       for item in delivery["keys"])
+        except c.CryptoError:
+            return False
+
+    async def flow():
+        assert await adapter.connect()
+        base = f"https://127.0.0.1:{adapter.port}"
+        try:
+            async with httpx.AsyncClient(base_url=base, timeout=10, verify=False) as h1, \
+                    httpx.AsyncClient(base_url=base, timeout=10, verify=False) as h2, \
+                    httpx.AsyncClient(base_url=base, timeout=10, verify=False) as h3:
+                one, two, classic = (App(h, c, caps=caps) for h, caps in ((h1, list(c.PQ_CAPS)), (h2, list(c.PQ_CAPS)),
+                                                                           (h3, [])))
+                for app in (one, two, classic):
+                    assert (await app.pair(_pair_code(manager, capsys), "phone")).status_code == 200
+                assert one.pq and two.pq and not classic.pq and one.device_secret != two.device_secret
+                # Sealish keeps the device secret of the pairing; the delivery of GET /v1/keys is made from it.
+                assert adapter._hub.devices.device(one.device_id)["device_secret"] == one.device_secret
+                for delivery in (one.paired, (await h1.get("/v1/keys")).json()):
+                    shared = c.ecdh(one.agree_key, c.load_public(c.b64d(delivery["epk"])))
+                    kem = c.mlkem_decapsulate(one.kem_key, c.b64d(delivery["pq"]["ct"]))
+                    aad = c.pq_device_kek_aad
+                    assert opens(one, delivery, c.pq_kek_wrap_key(shared, kem, one.device_secret), aad)
+                    assert not opens(one, delivery, c.pq_hkdf(shared + kem, "kek"), aad)  # the lock of before
+                    assert not opens(one, delivery, c.pq_hkdf(shared + kem + one.device_secret, "kek"), aad)
+                    assert not opens(one, delivery, c.pq_kek_wrap_key(shared, kem, two.device_secret), aad)
+                    assert not opens(one, delivery, c.pq_kek_wrap_key(shared, kem, bytes(32)), aad)
+                    assert not opens(one, delivery, c.kek_wrap_key(shared), c.device_kek_aad)
+                # A P-256 device: the agreement secret alone, as before; no key from its device secret is in it.
+                for delivery in (classic.paired, (await h3.get("/v1/keys")).json()):
+                    assert "pq" not in delivery
+                    shared = c.ecdh(classic.agree_key, c.load_public(c.b64d(delivery["epk"])))
+                    assert opens(classic, delivery, c.kek_wrap_key(shared), c.device_kek_aad)
+                # After a key rotation the new delivery opens the same way (the app's side: App._take_keys).
+                _cli(manager, sealish_cmd="rotate-keys", relock=False)
+                for app in (one, two, classic):
+                    await app.refresh_keys()
+                    assert len(app.keks) == 2
+        finally:
+            await adapter.disconnect()
+        # The delivery key is made for each delivery and never stored: it is in no file of the Hermes home.
+        for app in (one, two):
+            key = bytes(c.delivery_key(app.device_secret))
+            for path in (f for f in tmp_path.rglob("*") if f.is_file()):
+                data = path.read_bytes()
+                assert not any(form in data for form in (key, key.hex().encode(), c.b64e(key).encode())), path
+
+    asyncio.run(flow())
+
+
 def test_pairing_qr_is_drawn_without_libraries():
     """The built-in QR encoder gives the expected matrix for a pairing text (byte mode, level L; the encoder was
     checked module for module against the qrcode library)."""

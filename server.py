@@ -773,7 +773,8 @@ class Hub:
         # under the request key made from it. The device paired with the current passphrase: it is up to date.
         self.devices.set_device_secret(device_id, device_secret)
         self.devices.set_proved(device_id, crypto.passphrase_mark(passphrase[0] if passphrase else b""))
-        payload = {"device_id": device_id, **self._wrapped_keys(device_id, agree_public, kem_public)}
+        # The delivery in this answer uses the device secret of this same pairing (post-quantum mode).
+        payload = {"device_id": device_id, **self._wrapped_keys(device_id, agree_public, kem_public, device_secret)}
         answer["box"] = crypto.b64e(crypto.seal(resp_key, json.dumps(payload).encode(), resp_aad))
         # The log has the number of profiles named with the code, never their ids, and nothing of the type.
         named = self.devices.device_profiles(device_id)
@@ -782,19 +783,23 @@ class Hub:
                     "every profile" if named is None else f"{len(named)} named profile(s)")
         return web.json_response(answer)
 
-    def _wrapped_keys(self, device_id: str, agree_public: bytes, kem_public: Optional[bytes] = None) -> dict[str, Any]:
+    def _wrapped_keys(self, device_id: str, agree_public: bytes, kem_public: Optional[bytes],
+                      device_secret: bytes) -> dict[str, Any]:
         """{current, epk, keys: [{id, key}]}: every KEK, locked to one device's key-agreement key; for a
-        post-quantum device (``kem_public``) also {pq: {ct}}, locked to both of its key-agreement keys."""
+        post-quantum device (``kem_public``) also {pq: {ct}}, locked to both of its key-agreement keys and to a key
+        from its device secret. A P-256 device's delivery has no key from the device secret in it."""
         keyring = self.devices.keyring
         keks = [(i, keyring.get(i)) for i in keyring.ids()]
-        wrapped = (crypto.pq_wrap_keks_for(agree_public, kem_public, device_id, keks) if kem_public
+        wrapped = (crypto.pq_wrap_keks_for(agree_public, kem_public, device_id, device_secret, keks) if kem_public
                    else crypto.wrap_keks_for(agree_public, device_id, keks))
         return {"current": keyring.current()[0], **wrapped}
 
     async def keys(self, request: web.Request) -> web.Response:
         """All KEKs for this device (after a rotation, or for a message with an unknown key id)."""
         device = request[DEVICE_KEY]
-        return web.json_response(self._wrapped_keys(device["id"], device["agree_public"], device["kem_public"]))
+        # The stored device secret: a call reaches this point only with a valid MAC, so the device has one.
+        return web.json_response(self._wrapped_keys(device["id"], device["agree_public"], device["kem_public"],
+                                                    device["device_secret"]))
 
     async def revoke_self(self, request: web.Request) -> web.Response:
         """This device revokes its own entry (its app paired again, or forgot this Hermes): the entry stops

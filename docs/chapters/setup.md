@@ -140,6 +140,18 @@ pairs with its own QR and can be revoked on its own. With a pairing passphrase, 
 complex and long: five or more random words, or a long mix of letters, digits and symbols. The same QR pairs phones on every system, each in the best mode it supports
 ([post-quantum](#post-quantum)). The handshake: [pairing](encryption-and-pairing-protocol.md#4-pairing).
 
+The passphrase's key is made with Argon2id, with costs that the
+[protocol fixes](encryption-and-pairing-protocol.md#passphrase):
+
+- `hermes sealish setup` and `hermes sealish passphrase` use 64 MiB of memory for a moment when they set a
+  passphrase, and so does the app when the passphrase is typed. The gateway keeps the key and derives nothing.
+- It needs Argon2id in Hermes's `cryptography` library (version 44 or newer, on OpenSSL 3.2 or newer). The
+  version that Hermes installs has it.
+- A Sealish that was set up, and phones that were paired, before the key derivations changed (Argon2id, and the
+  [key from the device secret](encryption-and-pairing-protocol.md#key-delivery-in-post-quantum-mode) in a key
+  delivery): nothing is converted. Remove Sealish's data ([section 8](#8-removing-sealish)), set it up again,
+  and pair the phones again with an app version that has the same derivations.
+
 `hermes sealish devices` lists the paired phones: id, name, mode and state, and below it the
 [type the phone gave](encryption-and-pairing-protocol.md#the-devices-type) (`not given` when it gave none) and
 its profiles.

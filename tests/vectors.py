@@ -2,18 +2,28 @@
 
 The vectors are owned by Sealwing (``tests/vectors/ssmp-vectors.json`` there): Sealish and the apps copy that file.
 Run ``python tests/vectors.py`` (with ``cryptography`` installed) after copying it: the file must come out unchanged,
-or a string in the code differs from the protocol. ``check`` recomputes every value with the plugin's crypto module.
+or a string in the code differs from the protocol. ``check`` recomputes every value with the plugin's crypto module,
+except one that takes half a minute (see [refused_passphrase_keys]); the run as a program recomputes that one too.
 """
 
 import hashlib
 import importlib.util
 import json
+import struct
 import sys
 import unicodedata
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent  # tests folder
 PROXY_ADDRESS = "ssmp.example.com:443"  # the address in the pairing texts of the HTTPS proxy route
+# The protocol's costs of the passphrase key, written out here as well: the keys that must not come out are made
+# from these numbers, not from the crypto module's, so a changed number there does not move them.
+ARGON2ID = {"version": 0x13, "memory_kib": 65536, "passes": 3, "lanes": 1, "length": 32}
+# Why each key of "refused.passphrase_key" must not come out, in the file's order.
+REFUSED_PASSPHRASE_KEYS = ("pbkdf2_600000", "argon2i", "argon2d", "version_0x10", "memory_19_mib", "memory_32_mib",
+                           "passes_2", "passes_4", "lanes_2", "lanes_4", "not_normalized", "not_trimmed")
+# Why each lock of "refused.kek" must not open a post-quantum key delivery, in the file's order.
+REFUSED_KEK_LOCKS = ("no_delivery_key", "device_secret_itself", "another_device_secret")
 
 
 def load_crypto():
@@ -27,6 +37,156 @@ def load_crypto():
 def _hex(n: int, size: int) -> bytes:
     """Deterministic bytes: n, n+1, ... (mod 256)."""
     return bytes((n + i) % 256 for i in range(size))
+
+
+# -- Argon2 in Python, with a version number ------------------------------------------------------
+# The library computes Argon2 version 0x13 only, and one key that must not come out is Argon2id version 0x10.
+# This is RFC 9106 written out; test_sealish.py compares it with the library (version 0x13) and with answers of the
+# reference implementation (version 0x10). It is slow (about 0.15 ms a block) and used for that one key only.
+
+_M32, _M64 = 0xFFFFFFFF, 0xFFFFFFFFFFFFFFFF  # masks of 32 and of 64 bits
+_QUADS = ((0, 4, 8, 12), (1, 5, 9, 13), (2, 6, 10, 14), (3, 7, 11, 15),
+          (0, 5, 10, 15), (1, 6, 11, 12), (2, 7, 8, 13), (3, 4, 9, 14))  # the 8 mixing steps on 16 words
+# The steps on one block of 128 words: first on each of its 8 rows of 16 words, then on each of its 8 columns.
+_STEPS = ([tuple(16 * row + i for i in quad) for row in range(8) for quad in _QUADS]
+          + [tuple(2 * column + 16 * (i // 2) + i % 2 for i in quad) for column in range(8) for quad in _QUADS])
+
+
+def _argon2_hash(size: int, data: bytes) -> bytes:
+    """Argon2's hash of any length (H'), made of BLAKE2b."""
+    data = struct.pack("<I", size) + data
+    if size <= 64:
+        return hashlib.blake2b(data, digest_size=size).digest()
+    part = hashlib.blake2b(data).digest()
+    out = [part[:32]]
+    for _ in range(-(-size // 32) - 3):
+        part = hashlib.blake2b(part).digest()
+        out.append(part[:32])
+    return b"".join(out) + hashlib.blake2b(part, digest_size=size - 32 * len(out)).digest()
+
+
+def _argon2_compress(x: list, y: list) -> list:
+    """Argon2's compression of two blocks of 128 words into one (G)."""
+    start = [a ^ b for a, b in zip(x, y)]
+    v = start[:]
+    for a, b, c, d in _STEPS:
+        va, vb, vc, vd = v[a], v[b], v[c], v[d]
+        va = (va + vb + 2 * (va & _M32) * (vb & _M32)) & _M64
+        vd ^= va
+        vd = (vd >> 32 | vd << 32) & _M64
+        vc = (vc + vd + 2 * (vc & _M32) * (vd & _M32)) & _M64
+        vb ^= vc
+        vb = (vb >> 24 | vb << 40) & _M64
+        va = (va + vb + 2 * (va & _M32) * (vb & _M32)) & _M64
+        vd ^= va
+        vd = (vd >> 16 | vd << 48) & _M64
+        vc = (vc + vd + 2 * (vc & _M32) * (vd & _M32)) & _M64
+        vb ^= vc
+        vb = (vb >> 63 | vb << 1) & _M64
+        v[a], v[b], v[c], v[d] = va, vb, vc, vd
+    return [a ^ b for a, b in zip(v, start)]
+
+
+def argon2(kind: str, password: bytes, salt: bytes, memory_kib: int, passes: int, lanes: int, length: int,
+           version: int = 0x13) -> bytes:
+    """Argon2 (``kind``: "d", "i" or "id") without a secret and without associated data, of version 0x10 or 0x13."""
+    y = {"d": 0, "i": 1, "id": 2}[kind]
+    start = hashlib.blake2b(struct.pack("<6I", lanes, length, memory_kib, passes, version, y)
+                            + struct.pack("<I", len(password)) + password + struct.pack("<I", len(salt)) + salt
+                            + struct.pack("<II", 0, 0)).digest()
+    segment = memory_kib // (4 * lanes)  # blocks of one lane in one of the 4 slices of a pass
+    width, words, zero = 4 * segment, struct.Struct("<128Q"), [0] * 128
+    blocks = [[None] * width for _ in range(lanes)]
+    for lane in range(lanes):
+        for j in (0, 1):
+            blocks[lane][j] = list(words.unpack(_argon2_hash(1024, start + struct.pack("<II", j, lane))))
+    for r in range(passes):
+        for s in range(4):
+            by_counter = y == 1 or (y == 2 and r == 0 and s < 2)  # the block to mix in does not depend on the data
+            for lane in range(lanes):
+                row, addresses, counter = blocks[lane], None, 0
+                for i in range(2 if r == 0 and s == 0 else 0, segment):
+                    j = s * segment + i
+                    previous = row[j - 1]
+                    if by_counter:
+                        if addresses is None or i % 128 == 0:
+                            counter += 1
+                            numbers = [r, lane, s, lanes * width, passes, y, counter] + [0] * 121
+                            addresses = _argon2_compress(zero, _argon2_compress(zero, numbers))
+                        rand = addresses[i % 128]
+                    else:
+                        rand = previous[0]
+                    other = lane if r == 0 and s == 0 else (rand >> 32) % lanes
+                    # The blocks that may be mixed in: those written before this slice, and in its own lane also
+                    # those of this slice so far, without the block before.
+                    area = (s * segment if r == 0 else width - segment) + (i - 1 if other == lane else -(i == 0))
+                    j1 = rand & _M32
+                    at = area - 1 - ((area * ((j1 * j1) >> 32)) >> 32)
+                    first = 0 if r == 0 or s == 3 else (s + 1) * segment
+                    new = _argon2_compress(previous, blocks[other][(first + at) % width])
+                    # From the second pass on, version 0x13 mixes the new block into the old one; 0x10 replaces it.
+                    row[j] = [a ^ b for a, b in zip(new, row[j])] if r and version != 0x10 else new
+    last = blocks[0][-1]
+    for lane in range(1, lanes):
+        last = [a ^ b for a, b in zip(last, blocks[lane][-1])]
+    return _argon2_hash(length, words.pack(*last))
+
+
+def refused_passphrase_keys(phrase: str, salt: bytes, previous: dict | None, slow: bool) -> list:
+    """The keys that must not come out of the passphrase ``phrase``: each is another derivation, another cost or
+    another form of the passphrase than the protocol's. The one of Argon2 version 0x10 takes half a minute in
+    Python: it is kept from the current vectors.json (``previous``) unless ``slow``."""
+    from cryptography.hazmat.primitives.kdf.argon2 import Argon2d, Argon2i, Argon2id
+    text = unicodedata.normalize("NFKC", phrase).strip().encode()
+    memory, passes, lanes, size = (ARGON2ID[k] for k in ("memory_kib", "passes", "lanes", "length"))
+
+    def derive(kind=Argon2id, text: bytes = text, memory: int = memory, passes: int = passes, lanes: int = lanes):
+        """One Argon2 key of the library (version 0x13), with the protocol's costs unless another is given."""
+        return kind(salt=salt, length=size, iterations=passes, lanes=lanes, memory_cost=memory).derive(text).hex()
+
+    kept = {x["why"]: x["key"] for x in ((previous or {}).get("refused") or {}).get("passphrase_key") or []}
+    old_version = kept.get("version_0x10")
+    if slow or not old_version:
+        old_version = argon2("id", text, salt, memory, passes, lanes, size, 0x10).hex()
+    keys = (hashlib.pbkdf2_hmac("sha256", text, salt, 600_000, size).hex(), derive(Argon2i), derive(Argon2d),
+            old_version, derive(memory=19 * 1024), derive(memory=32 * 1024), derive(passes=2), derive(passes=4),
+            derive(lanes=2), derive(lanes=4), derive(text=phrase.strip().encode()),
+            derive(text=unicodedata.normalize("NFKC", phrase).encode()))
+    return [{"why": why, "key": key} for why, key in zip(REFUSED_PASSPHRASE_KEYS, keys, strict=True)]
+
+
+def refused_kek_locks(c, q: dict, shared: bytes) -> list:
+    """The locks that must not open the key delivery of the post-quantum vectors ``q`` (``shared``: its P-256
+    secret): without the delivery key, with the device secret in its place, and with another device's secret."""
+    kem, secret, other = bytes.fromhex(q["kek_secret"]), bytes.fromhex(q["device_secret"]), _hex(64, 32)
+    locks = ({"wrap": c.pq_hkdf(shared + kem, "kek").hex()}, {"wrap": c.pq_hkdf(shared + kem + secret, "kek").hex()},
+             {"device_secret": other.hex(), "wrap": c.pq_hkdf(shared + kem + c.pq_hkdf(other, "kek-delivery"),
+                                                               "kek").hex()})
+    return [{"why": why, **lock} for why, lock in zip(REFUSED_KEK_LOCKS, locks, strict=True)]
+
+
+def live_aad(c, kind: str, recording: str, seq: int) -> str:
+    """AAD of piece ``seq`` of a live recording (``kind`` "piece"), or of the words in the answer to it ("words").
+    Sealish serves no live recordings, so its crypto module has no such strings; the vectors file has them."""
+    return f"{c.V}|{'live' if kind == 'piece' else 'live-words'}|{recording}|{seq}"
+
+
+def build_live(c) -> dict:
+    """A live recording: two pieces of audio and the words of one answer, sealed with the recording's key."""
+    recording, key = "msg-00000042", _hex(48, 32)
+
+    def sealed(kind: str, seq: int, plain: bytes, iv: bytes) -> dict:
+        """The AAD, the IV and the sealed blob of one piece or of one answer's words."""
+        aad = live_aad(c, kind, recording, seq)
+        return {"aad": aad, "iv": iv.hex(), "sealed": c.seal(key, plain, aad, iv).hex(), "seq": seq}
+
+    pieces = []
+    for seq, audio, iv in ((0, _hex(0, 32), _hex(1, 12)), (1, _hex(100, 16), _hex(21, 12))):
+        piece = sealed("piece", seq, audio, iv)
+        pieces.append({"aad": piece["aad"], "audio": audio.hex(), **piece})
+    text = "what time is it"
+    return {"id": recording, "key": key.hex(), "pieces": pieces,
+            "words": {**sealed("words", 1, text.encode(), _hex(41, 12)), "text": text}}
 
 
 def _reuse(previous: dict, name: str, valid, make):
@@ -80,8 +240,9 @@ def build_pq(c, previous: dict, es: bytes, ee: bytes, app_epk: str, server_epk: 
     resp = json.dumps({"device_id": "dev-1"}, separators=(",", ":"))
     # Key delivery: the P-256 one-time key of the "pairing" vectors and an ML-KEM ciphertext for the device's key.
     kek_id, kek = "0011223344556677", _hex(20, 32)
+    # Its lock also has the delivery key of the device secret in it.
     kek_ct, kek_secret = ciphertext("kek_ct", device_kem)
-    wrap_key = c.pq_kek_wrap_key(c.ecdh(wrap_eph, agree_key.public_key()), kek_secret)
+    wrap_key = c.pq_kek_wrap_key(c.ecdh(wrap_eph, agree_key.public_key()), kek_secret, secret)
     path, stamp, nonce = "/v1/p/default/cards/msg-00000001/answer?x=1", "1000", c.b64e(_hex(210, 16))
     req_body, resp_body = b'{"value":"yes"}', b'{"message":{"id":"msg-00000001"}}'
     req_text = c.pq_request_string("POST", path, stamp, nonce, req_body)
@@ -117,7 +278,8 @@ def build_pq(c, previous: dict, es: bytes, ee: bytes, app_epk: str, server_epk: 
         "request": req, "response": resp,
         "req_box": c.b64e(c.seal(req_key, req.encode(), req_aad, _hex(130, 12))),
         "resp_box": c.b64e(c.seal(resp_key, resp.encode(), resp_aad, _hex(140, 12))),
-        "kek_ct": kek_ct, "kek_secret": kek_secret.hex(), "kek_wrap_key": wrap_key.hex(),
+        "kek_ct": kek_ct, "kek_secret": kek_secret.hex(), "kek_delivery_key": bytes(c.delivery_key(secret)).hex(),
+        "kek_wrap_key": wrap_key.hex(),
         "kek_for_device_aad": c.pq_device_kek_aad(kek_id, "dev-1"),
         "keks_for_device": {"epk": c.b64e(c.public_bytes(wrap_eph)), "pq": {"ct": kek_ct}, "keys": [{
             "id": kek_id, "key": c.b64e(c.seal(wrap_key, kek, c.pq_device_kek_aad(kek_id, "dev-1"), _hex(150, 12)))}]},
@@ -252,8 +414,24 @@ def build_refused(c, v: dict) -> dict:
         ("a server key that is not on the curve", text(raw[:key_at] + b"\x02" + b"\xff" * 32 + raw[key_at + 33:])),
         ("a server key of an unknown form", text(raw[:key_at] + b"\x05" + raw[key_at + 1:])),
     ]
+    # Live recordings: a piece or an answer's words of the "live" vector, opened as something else.
+    live = v["live"]
+    first, second, words = live["pieces"][0]["sealed"], live["pieces"][1]["sealed"], live["words"]["sealed"]
+
+    def live_case(name: str, kind: str, blob: str, seq: int, recording: str = live["id"]) -> dict:
+        """One sealed blob that must not open as piece ``seq`` of a recording, or as the words of its answer."""
+        return {"blob": blob, "id": recording, "key": live["key"], "kind": kind, "name": name, "seq": seq}
+
+    lives = [
+        live_case("a piece at another place", "piece", first, 1),
+        live_case("a piece of another recording", "piece", first, 0, "msg-00000043"),
+        live_case("a changed piece", "piece", flip(bytes.fromhex(first), -1).hex(), 0),
+        live_case("the words taken for a piece", "piece", words, 1),
+        live_case("a piece taken for the words", "words", second, 1),
+        live_case("the words of another piece", "words", words, 2),
+    ]
     return {"unseal": unseal, "envelope": envelope, "file": files,
-            "pairing_text": [{"name": name, "text": value} for name, value in texts]}
+            "pairing_text": [{"name": name, "text": value} for name, value in texts], "live": lives}
 
 
 def build_file_sizes(c) -> list:
@@ -310,6 +488,9 @@ def check_refused(c, vectors: dict) -> None:
                                                     refused_file_blob(c, vectors, case)))
     for case in r["pairing_text"]:
         refuses("pairing text", case, lambda: c.parse_pairing(case["text"]))
+    for case in r["live"]:
+        refuses("live", case, lambda: c.unseal(bytes.fromhex(case["key"]), bytes.fromhex(case["blob"]),
+                                               live_aad(c, case["kind"], case["id"], case["seq"])))
     for case in vectors["file_sizes"]:
         key, data = bytes.fromhex(case["key"]), bytes(i % 251 for i in range(case["plain_size"]))
         blob = c.seal_file(key, case["file_id"], data)  # random IVs: the size is what can be compared
@@ -322,9 +503,10 @@ def check_refused(c, vectors: dict) -> None:
     assert c.new_key() != c.new_key()
 
 
-def build(c, previous: dict | None = None) -> dict:
+def build(c, previous: dict | None = None, slow: bool = True) -> dict:
     """Every vector, computed with crypto module ``c``. ``previous``: the current vectors.json; its random
-    post-quantum values are kept while they are valid, so the file stays the same from run to run."""
+    post-quantum values are kept while they are valid, so the file stays the same from run to run. ``slow``: also
+    compute the one key that takes half a minute (see [refused_passphrase_keys]); without it that key is kept."""
     from cryptography.hazmat.primitives.asymmetric import ec
     v: dict = {}
     key, iv = _hex(1, 32), _hex(100, 12)
@@ -355,6 +537,7 @@ def build(c, previous: dict | None = None) -> dict:
     v["file"] = {"key": file_key.hex(), "file_id": file_id, "plain_sha256": hashlib.sha256(data).hexdigest(),
                  "plain_rule": "byte i = i mod 251", "plain_size": len(data), "blob": c.b64e(blob),
                  "chunk0_aad": c.chunk_aad(file_id, 0, False), "chunk1_aad": c.chunk_aad(file_id, 1, True)}
+    v["live"] = build_live(c)
 
     # Pairing with fixed private keys. The device's two keys live in its hardware key store; here they are fixed.
     app_eph = ec.derive_private_key(0x1111, ec.SECP256R1())
@@ -389,8 +572,8 @@ def build(c, previous: dict | None = None) -> dict:
         "tls_fingerprint": c.b64e(_hex(200, 32)),
     }
 
-    # Pairing with a passphrase: its key (PBKDF2 over the NFKC form without surrounding spaces; "ﬁ" becomes "fi") is
-    # mixed into both pairing keys; the QR carries the passphrase flag and the salt.
+    # Pairing with a passphrase: its key (Argon2id over the NFKC form without surrounding spaces; "ﬁ" becomes "fi")
+    # is mixed into both pairing keys; the QR carries the passphrase flag and the salt.
     phrase, salt = "  Çok gizli parola ﬁ 7 ", _hex(220, 16)
     psk = c.passphrase_key(phrase, salt)
     # The passphrase after a change: a new salt and a new key; the device secret of the pairing stays.
@@ -400,7 +583,10 @@ def build(c, previous: dict | None = None) -> dict:
     token_nonce = c.b64e(_hex(210, 16))
     v["passphrase"] = {
         "passphrase": phrase, "normalized": "Çok gizli parola fi 7", "salt": salt.hex(),
-        "iterations": c.PASSPHRASE_ITERATIONS, "key": psk.hex(), "token_key": c.token_key(psk).hex(),
+        # The costs as the crypto module has them: a changed one shows here and in every key below.
+        "argon2id": {"version": c.PASSPHRASE_ARGON2_VERSION, "memory_kib": c.PASSPHRASE_MEMORY_KIB,
+                     "passes": c.PASSPHRASE_PASSES, "lanes": c.PASSPHRASE_LANES, "length": c.KEY_BYTES},
+        "key": psk.hex(), "token_key": c.token_key(psk).hex(),
         # The token of one unsigned call: an HMAC under the token key over a string with a time and a nonce.
         "token_request": {
             "method": "GET", "path": "/v1/pq-keys", "time": "1000", "nonce": token_nonce, "body": "",
@@ -450,19 +636,99 @@ def build(c, previous: dict | None = None) -> dict:
     v["refused"] = build_refused(c, v)
     v["file_sizes"] = build_file_sizes(c)
     # Post-quantum mode: the same P-256 keys, plus ML-KEM-1024 and ML-DSA-87 (skipped where they are missing).
+    locks = None  # the locks that must not open its key delivery
     if c.pq_available():
         old = dict((previous or {}).get("post_quantum") or {})
         old.update(old.pop("signing", None) or {})  # _reuse looks names up in one flat dict
         v["post_quantum"] = build_pq(c, old, es, ee, app_epk, server_epk, agree_key, sign_key, server_static,
                                      wrap_eph, psk, salt, (new_salt, new_psk))
+        locks = refused_kek_locks(c, v["post_quantum"], c.ecdh(wrap_eph, agree_key.public_key()))
     elif previous and "post_quantum" in previous:
         v["post_quantum"] = previous["post_quantum"]
+        locks = previous["refused"].get("kek")
+    # The last two parts of "refused": made here, because the locks need the post-quantum vectors.
+    if locks is not None:
+        v["refused"]["kek"] = locks
+    v["refused"]["passphrase_key"] = refused_passphrase_keys(phrase, salt, previous, slow)
     return v
 
 
-def check(c, vectors: dict) -> None:
-    """Recompute every vector and compare; also decrypt the sealed values back."""
-    assert build(c, vectors) == vectors, "crypto output differs from tests/vectors.json"
+def check_passphrase_key(c, vectors: dict) -> None:
+    """The passphrase key of crypto module ``c`` is the vectors' key, and none of the keys that must not come out:
+    of PBKDF2, of another Argon2 kind or version, of another cost, of a passphrase not normalized or not trimmed."""
+    pp, refused = vectors["passphrase"], vectors["refused"]["passphrase_key"]
+    salt = bytes.fromhex(pp["salt"])
+    assert pp["argon2id"] == ARGON2ID, "the costs in the vectors are not the protocol's"
+    assert [bad["why"] for bad in refused] == list(REFUSED_PASSPHRASE_KEYS)
+    key = c.passphrase_key(pp["passphrase"], salt).hex()
+    for bad in refused:
+        assert len(bad["key"]) == 64 and bad["key"] != pp["key"]
+        assert key != bad["key"], f"the passphrase key is one that must not come out: {bad['why']}"
+    assert key == pp["key"], "the passphrase key differs from the vectors"
+    assert c.passphrase_key(pp["normalized"], salt).hex() == key  # the typed and the normalized form: one key
+    for size in (0, 8, 15, 17, 32):  # a salt of another length is refused, also an empty one
+        try:
+            c.passphrase_key(pp["passphrase"], bytes(size))
+        except c.CryptoError:
+            continue
+        raise AssertionError(f"a passphrase salt of {size} bytes was accepted")
+
+
+def check_delivery(c, vectors: dict) -> None:
+    """The lock of a post-quantum key delivery of crypto module ``c`` is the vectors' lock (both agreement secrets
+    and the delivery key of the device secret), and none of the locks that must not open it; a delivery that ``c``
+    seals opens with that lock only; the P-256 delivery has no key from the device secret in it."""
+    from cryptography.hazmat.primitives.asymmetric import ec
+    p, q, refused = vectors["pairing"], vectors["post_quantum"], vectors["refused"]["kek"]
+    agree = ec.derive_private_key(int(p["agree_private"], 16), ec.SECP256R1())
+    shared = c.ecdh(agree, c.load_public(c.b64d(q["keks_for_device"]["epk"])))
+    kem, secret = bytes.fromhex(q["kek_secret"]), bytes.fromhex(q["device_secret"])
+    sealed, aad = c.b64d(q["keks_for_device"]["keys"][0]["key"]), q["kek_for_device_aad"]
+    kek = vectors["message"]["kek"]
+
+    def opens(lock: bytes, blob: bytes = sealed) -> bool:
+        """True when ``lock`` opens a sealed KEK of the delivery."""
+        try:
+            return c.unseal(lock, blob, aad).hex() == kek
+        except c.CryptoError:
+            return False
+
+    assert [bad["why"] for bad in refused] == list(REFUSED_KEK_LOCKS)
+    lock = c.pq_kek_wrap_key(shared, kem, secret)
+    for bad in refused:
+        assert not opens(bytes.fromhex(bad["wrap"])), f"a lock that must not open the delivery opens it: {bad['why']}"
+        assert lock.hex() != bad["wrap"], f"the lock of a key delivery is one that must not open it: {bad['why']}"
+    assert lock.hex() == q["kek_wrap_key"] and opens(lock), "the lock of a key delivery differs from the vectors"
+    # The device secret gives a key of its own for each job, and is none of them itself.
+    delivery_key = bytes(c.delivery_key(secret))
+    assert delivery_key.hex() == q["kek_delivery_key"]
+    assert len({secret, delivery_key, c.request_key(secret, b"", "dev-1", True), c.pq_hkdf(secret, "salt")}) == 4
+    # A delivery that the module seals for this device: the app's side opens it with the lock, and with no other.
+    made = c.pq_wrap_keks_for(c.public_bytes(agree), c.b64d(q["device_kem_public"]), "dev-1", secret,
+                              [(q["keks_for_device"]["keys"][0]["id"], bytes.fromhex(kek))])
+    shared = c.ecdh(agree, c.load_public(c.b64d(made["epk"])))
+    kem = c.mlkem_decapsulate(c.mlkem_private(bytes.fromhex(q["device_kem_seed"])), c.b64d(made["pq"]["ct"]))
+    blob = c.b64d(made["keys"][0]["key"])
+    assert opens(c.pq_kek_wrap_key(shared, kem, secret), blob), "a sealed delivery does not open with its lock"
+    for bad in refused_kek_locks(c, {**q, "kek_secret": kem.hex()}, shared):
+        assert not opens(bytes.fromhex(bad["wrap"]), blob), f"a sealed delivery opens with: {bad['why']}"
+    # P-256 mode is unchanged: its lock is made from the agreement secret alone.
+    classic = vectors["pairing"]["keks_for_device"]
+    shared = c.ecdh(agree, c.load_public(c.b64d(classic["epk"])))
+    assert c.kek_wrap_key(shared).hex() == p["kek_wrap_key"]
+    assert c.unseal(c.kek_wrap_key(shared), c.b64d(classic["keys"][0]["key"]), p["kek_for_device_aad"]).hex() == kek
+
+
+def check(c, vectors: dict, slow: bool = False) -> None:
+    """Recompute every vector and compare (``slow``: see [build]); also decrypt the sealed values back."""
+    assert build(c, vectors, slow) == vectors, "crypto output differs from tests/vectors.json"
+    check_passphrase_key(c, vectors)
+    live = vectors["live"]
+    for kind, items in (("piece", live["pieces"]), ("words", [live["words"]])):
+        for item in items:  # each piece and the words open at their own place
+            plain = c.unseal(bytes.fromhex(live["key"]), bytes.fromhex(item["sealed"]),
+                             live_aad(c, kind, live["id"], item["seq"]))
+            assert plain == (bytes.fromhex(item["audio"]) if kind == "piece" else item["text"].encode())
     m = vectors["message"]
     plain = c.open_envelope(m["envelope"], {m["kek_id"]: bytes.fromhex(m["kek"])}.get,
                             lambda k: c.msg_aad(m["conversation_id"], m["message_id"], m["sender"], m["type"], k))
@@ -527,10 +793,12 @@ def check(c, vectors: dict) -> None:
         assert c.open_salt(pq_secret, "dev-1", c.b64d(qc["salt_box"]), True).hex() == ch["salt"]
         assert c.request_key(pq_secret, bytes.fromhex(ch["key"]), "dev-1", True).hex() == qc["request_key"]
         assert qc["request_key"] not in (q["request_key_passphrase"], ch["request_key"])
+        check_delivery(c, vectors)
 
 
 if __name__ == "__main__":
     out = HERE / "vectors.json"
     old = json.loads(out.read_text()) if out.exists() else None
+    print("computing every value; the key of Argon2 version 0x10 takes about half a minute", file=sys.stderr)
     out.write_text(json.dumps(build(load_crypto(), old), indent=2) + "\n")
     print(f"wrote {out}", file=sys.stderr)
