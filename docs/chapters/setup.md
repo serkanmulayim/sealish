@@ -82,6 +82,30 @@ With route 3, HTTPS ends at the proxy, but content stays encrypted between the a
 signed, so the proxy cannot read or forge them. There is no certificate to deploy: the proxy provides it. Apps
 choose how to trust the server when they pair, so switching to or from route 3 means pairing again.
 
+### Sealish's certificate
+
+Sealish serves its own certificate on every route: `tls.pem` in `plugin-data/sealish` of the main Hermes home,
+self-signed, with a P-384 key. With routes 1 and 2 apps pin the SHA-256 of the whole certificate, which the QR
+carries. With route 3 the proxy checks it, and apps check the proxy's public certificate.
+
+- Sealish makes a certificate only when there is none. One that is there is served as it is, whatever its key.
+- A `tls.pem` that an earlier Sealish made has a P-256 key. It keeps working. To replace it with a P-384 one:
+
+```
+openssl x509 -in ~/.hermes/plugin-data/sealish/tls.pem -noout -text | grep "NIST CURVE"   # the key it has
+hermes gateway stop
+rm ~/.hermes/plugin-data/sealish/tls.pem
+hermes gateway start                             # Sealish makes the new certificate
+hermes sealish pair                              # once for every phone
+```
+
+- With routes 1 and 2 the new certificate has another hash, so every paired phone stops at the certificate
+  and pairs again.
+- A phone cannot revoke its earlier entry itself then: remove it with `hermes sealish revoke <id>`
+  (`hermes sealish devices` lists them).
+- With route 3 no phone pairs again: phones do not pin `tls.pem` there. Restart the proxy, so that it trusts
+  the new file.
+
 ### Post-quantum
 
 Post-quantum mode needs nothing turned on. Every pairing QR offers it

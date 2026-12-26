@@ -720,15 +720,18 @@ class Keyring:
     def _tls_file(self) -> Path:
         """``tls.pem`` (private key + self-signed certificate, 0600), created on first use."""
         path = self._folder / "tls.pem"
+        # Made only when there is none: an existing file is served as it is, whatever its key, because apps pin
+        # the hash of the whole certificate and a new one would make every paired phone pair again.
         if not path.exists():
-            key = ec.generate_private_key(ec.SECP256R1())
+            # P-384 with SHA-384: the kind of certificate the other SSMP server gives the apps.
+            key = ec.generate_private_key(ec.SECP384R1())
             name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, TLS_NAME)])
             now = datetime.now(timezone.utc)
             cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
                     .serial_number(x509.random_serial_number()).not_valid_before(now - timedelta(days=1))
                     .not_valid_after(now + timedelta(days=3650))
                     .add_extension(x509.SubjectAlternativeName([x509.DNSName(TLS_NAME)]), critical=False)
-                    .sign(key, hashes.SHA256()))
+                    .sign(key, hashes.SHA384()))
             pem = (key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
                                      serialization.NoEncryption()) + cert.public_bytes(serialization.Encoding.PEM))
             self._secret_file("tls.pem", lambda: pem)

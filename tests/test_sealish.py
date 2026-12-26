@@ -2576,6 +2576,210 @@ def test_https_is_tls_1_3_only(env, monkeypatch):
     asyncio.run(flow())
 
 
+class PinMismatch(Exception):
+    """The certificate that a server presented is not the pinned one: the client stops before any request."""
+
+
+async def _pinned_get(port: int, pin: bytes) -> tuple[str, str]:
+    """(TLS version, status line) of GET /v1/health by a client that pins ``pin``, the SHA-256 of the server's
+    whole certificate, as an app does with ``t`` of the QR; PinMismatch when another certificate is presented."""
+    import hashlib
+    import ssl
+    # No certificate authority and no host name: the pin is the only check, so the chain check is off.
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.check_hostname, context.verify_mode = False, ssl.CERT_NONE
+    reader, writer = await asyncio.open_connection("127.0.0.1", port, ssl=context)
+    try:
+        tls = writer.get_extra_info("ssl_object")
+        if hashlib.sha256(tls.getpeercert(binary_form=True)).digest() != pin:
+            raise PinMismatch()
+        writer.write(b"GET /v1/health HTTP/1.1\r\nHost: sealish\r\nConnection: close\r\n\r\n")
+        await writer.drain()
+        return tls.version(), (await reader.readline()).decode().strip()
+    finally:
+        writer.close()
+
+
+def _openssl_handshake(port: int, sigalg: str) -> Optional[bool]:
+    """Whether a TLS 1.3 handshake passes for a client that accepts only ``sigalg`` as the server's signature;
+    None when this machine has no openssl program that can limit the signature (the check is then left out)."""
+    import shutil
+    import subprocess
+    program = shutil.which("openssl")
+    if program is None:
+        return None
+    done = subprocess.run([program, "s_client", "-connect", f"127.0.0.1:{port}", "-tls1_3", "-sigalgs", sigalg],
+                          input=b"", capture_output=True, timeout=20)
+    if b"unknown option" in done.stderr.lower():
+        return None
+    return done.returncode == 0 and b"New, TLSv1.3" in done.stdout
+
+
+def _tls_certificate(folder: Path):
+    """The certificate in a deployment folder's tls.pem."""
+    from cryptography import x509
+    return x509.load_pem_x509_certificate((folder / "tls.pem").read_bytes())
+
+
+def _is_p384_sha384(cert) -> bool:
+    """True for a certificate with a P-384 key whose own signature is ECDSA with SHA-384 and checks with that key."""
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.x509.oid import SignatureAlgorithmOID
+    key = cert.public_key()
+    if not (isinstance(key, ec.EllipticCurvePublicKey) and isinstance(key.curve, ec.SECP384R1)):
+        return False
+    if cert.signature_algorithm_oid != SignatureAlgorithmOID.ECDSA_WITH_SHA384:
+        return False
+    key.verify(cert.signature, cert.tbs_certificate_bytes, ec.ECDSA(hashes.SHA384()))  # raises when it is not
+    return True
+
+
+def test_a_new_tls_certificate_has_a_p384_key(env, monkeypatch, capsys):
+    """The certificate that Sealish makes is self-signed with a P-384 key and ECDSA with SHA-384; its name, its
+    lifetime, its file and the file's mode are as before, and the QR carries the SHA-256 of that certificate."""
+    import hashlib
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.x509.oid import NameOID
+    registry, manager, _tmp = env
+    adapter = _adapter(registry, monkeypatch, [])
+    crypto = _crypto(adapter)
+    store = sys.modules[crypto.__name__.replace(".crypto", ".store")]
+    folder = store.deployment_dir()
+    text = _pair_code(manager, capsys)
+    cert = _tls_certificate(folder)
+    assert _is_p384_sha384(cert)
+    assert cert.issuer == cert.subject
+    assert [a.value for a in cert.subject.get_attributes_for_oid(NameOID.COMMON_NAME)] == [crypto.TLS_NAME]
+    assert (cert.not_valid_after_utc - cert.not_valid_before_utc).days == 3651
+    assert (folder / "tls.pem").stat().st_mode & 0o777 == 0o600
+    # The key in the file is the certificate's.
+    private = serialization.load_pem_private_key((folder / "tls.pem").read_bytes(), None)
+    assert isinstance(private.curve, ec.SECP384R1)
+    assert crypto.public_bytes(private) == cert.public_key().public_bytes(
+        serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
+    der = cert.public_bytes(serialization.Encoding.DER)
+    pin = hashlib.sha256(der).digest()
+    assert crypto.parse_pairing(text)["t"] == pin == store.devices_store().keyring.tls_fingerprint
+    assert crypto.parse_pairing(_pair_code(manager, capsys))["t"] == hashlib.sha256(der).digest()  # not made again
+
+
+def test_a_client_that_pins_the_p384_certificate_connects(env, monkeypatch, capsys):
+    """A client that pins the hash of the QR completes a TLS 1.3 handshake and a request; one that pins another
+    hash stops. The server's signature of the handshake is ECDSA with P-384 and SHA-384."""
+    import hashlib
+    from cryptography.hazmat.primitives import serialization
+    registry, manager, _tmp = env
+    adapter = _adapter(registry, monkeypatch, [])
+    crypto = _crypto(adapter)
+    store = sys.modules[crypto.__name__.replace(".crypto", ".store")]
+    pin = crypto.parse_pairing(_pair_code(manager, capsys))["t"]
+
+    async def flow():
+        assert await adapter.connect()
+        try:
+            assert adapter._hub.tls_problem is None  # Sealish's own check of its HTTPS passed
+            assert await _pinned_get(adapter.port, pin) == ("TLSv1.3", "HTTP/1.1 200 OK")
+            # The certificate presented is the P-384 one of tls.pem.
+            assert pin == hashlib.sha256(_tls_certificate(store.deployment_dir()).public_bytes(
+                serialization.Encoding.DER)).digest()
+            with pytest.raises(PinMismatch):
+                await _pinned_get(adapter.port, hashlib.sha256(b"another certificate").digest())
+            with pytest.raises(PinMismatch):
+                await _pinned_get(adapter.port, pin[:-1] + bytes([pin[-1] ^ 1]))
+            # A client that takes only this signature passes; one that takes only the P-256 one does not.
+            accepted = await asyncio.to_thread(_openssl_handshake, adapter.port, "ecdsa_secp384r1_sha384")
+            refused = await asyncio.to_thread(_openssl_handshake, adapter.port, "ecdsa_secp256r1_sha256")
+            assert accepted is not False and refused is not True
+        finally:
+            await adapter.disconnect()
+
+    asyncio.run(flow())
+
+
+def test_an_existing_p256_tls_certificate_is_kept_and_served(env, monkeypatch, capsys):
+    """A tls.pem that is there is not made again or changed, whatever its key: a start serves it, and the QR
+    carries its hash."""
+    import hashlib
+    from cryptography.hazmat.primitives import serialization
+    registry, manager, tmp_path = env
+    adapter = _adapter(registry, monkeypatch, [])
+    crypto = _crypto(adapter)
+    store = sys.modules[crypto.__name__.replace(".crypto", ".store")]
+    path = store.deployment_dir() / "tls.pem"
+    path.unlink(missing_ok=True)
+    _cert_file(path, crypto.TLS_NAME).chmod(0o600)  # a certificate with a P-256 key, as an earlier Sealish made it
+    before = path.read_bytes()
+    old = _tls_certificate(path.parent)
+    assert isinstance(old.public_key().curve, ec.SECP256R1)
+    pin = hashlib.sha256(old.public_bytes(serialization.Encoding.DER)).digest()
+    assert crypto.parse_pairing(_pair_code(manager, capsys))["t"] == pin
+
+    async def flow():
+        assert await adapter.connect()
+        try:
+            assert adapter._hub.tls_problem is None
+            assert await _pinned_get(adapter.port, pin) == ("TLSv1.3", "HTTP/1.1 200 OK")
+            async with httpx.AsyncClient(base_url=f"https://127.0.0.1:{adapter.port}", timeout=10,
+                                         verify=False) as http:
+                app = await _paired(http, adapter, _pair_code(manager, capsys))
+                assert (await http.get("/v1/profiles")).status_code == 200
+        finally:
+            await adapter.disconnect()
+
+    asyncio.run(flow())
+    assert path.read_bytes() == before and path.stat().st_mode & 0o777 == 0o600
+
+
+def test_without_tls_pem_the_next_start_makes_a_p384_certificate(env, monkeypatch, capsys):
+    """The owner's step to a P-384 certificate: with tls.pem removed, the next start makes one with a P-384 key.
+    Its hash is another one, so a phone paired before stops at the certificate and pairs again."""
+    registry, manager, tmp_path = env
+    first = _adapter(registry, monkeypatch, [])
+    crypto = _crypto(first)
+    store = sys.modules[crypto.__name__.replace(".crypto", ".store")]
+    path = store.deployment_dir() / "tls.pem"
+    path.unlink(missing_ok=True)
+    _cert_file(path, crypto.TLS_NAME).chmod(0o600)  # the installation has a certificate with a P-256 key
+    old_pin = crypto.parse_pairing(_pair_code(manager, capsys))["t"]
+
+    async def before():
+        assert await first.connect()
+        try:
+            async with httpx.AsyncClient(base_url=f"https://127.0.0.1:{first.port}", timeout=10,
+                                         verify=False) as http:
+                app = await _paired(http, first, _pair_code(manager, capsys))
+                assert (await http.get("/v1/profiles")).status_code == 200
+            assert await _pinned_get(first.port, old_pin) == ("TLSv1.3", "HTTP/1.1 200 OK")
+            return app.device_id
+        finally:
+            await first.disconnect()
+
+    device_id = asyncio.run(before())
+    path.unlink()  # the owner's step, while Sealish is stopped
+    second = _adapter(registry, monkeypatch, [])
+
+    async def after():
+        assert await second.connect()
+        try:
+            assert second._hub.tls_problem is None
+            assert _is_p384_sha384(_tls_certificate(path.parent)) and path.stat().st_mode & 0o777 == 0o600
+            new_pin = crypto.parse_pairing(_pair_code(manager, capsys))["t"]
+            assert new_pin != old_pin
+            with pytest.raises(PinMismatch):  # the phone paired before: its pin is the earlier certificate's
+                await _pinned_get(second.port, old_pin)
+            assert await _pinned_get(second.port, new_pin) == ("TLSv1.3", "HTTP/1.1 200 OK")
+            # Nothing else was removed: the device's entry is still there, and a phone that pairs again works.
+            assert any(d["id"] == device_id for d in store.devices_store().devices())
+            async with httpx.AsyncClient(base_url=f"https://127.0.0.1:{second.port}", timeout=10,
+                                         verify=False) as http:
+                app = await _paired(http, second, _pair_code(manager, capsys))
+                assert (await http.get("/v1/profiles")).status_code == 200
+        finally:
+            await second.disconnect()
+
+    asyncio.run(after())
+
+
 def _cert_file(path: Path, name: str = "sealish") -> Path:
     """A self-signed certificate with its key, as Sealish keeps it (tls.pem), for test servers."""
     from datetime import datetime, timedelta, timezone

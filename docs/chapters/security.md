@@ -164,7 +164,7 @@ What stays exposed to this attacker:
 | Not protected | Why |
 |---|---|
 | Content from the time an ECC-only phone was paired | Its KEKs travelled under P-256 alone. `hermes sealish rotate-keys --relock` re-seals what is stored, but a recording made before stays readable |
-| What travels outside the envelopes: ids, sender, type, status, times and sizes of messages, profile and device names, the command list, the value of a tapped card button, the passphrase token | Only HTTPS hides these, and HTTPS uses a P-256 certificate. Content stays encrypted between the app and Sealish |
+| What travels outside the envelopes: ids, sender, type, status, times and sizes of messages, profile and device names, the command list, the value of a tapped card button, the passphrase token | Only HTTPS hides these, and HTTPS uses a certificate with an elliptic-curve key. Content stays encrypted between the app and Sealish |
 | A Hermes whose Python lacks the algorithms | No phone can pair, or with ECC-only phones allowed every phone pairs with P-256; `hermes sealish status` says why (update Hermes) |
 
 Content itself is AES-256-GCM in both modes; a quantum computer leaves AES-256 at about 128-bit strength
@@ -225,7 +225,7 @@ readable by its owner only (mode 0600). The key file is made by setup; the other
 | `master.key.json` | The master key, sealed under the [PIN](#4-the-key-file). It is the only form the master key has on disk |
 | `server_key.pem` | The pairing key (P-256) |
 | `server_mlkem.key`, `server_mldsa.key` | Sealish's ML-KEM-1024 and ML-DSA-87 keys |
-| `tls.pem` | The TLS certificate and its key |
+| `tls.pem` | The TLS certificate and its key: P-384, or P-256 when an earlier Sealish made it ([Sealish's certificate](setup.md#sealishs-certificate)) |
 | `passphrase.json` | The salt and the passphrase key (not the passphrase) |
 | `deployment.db` | The KEKs, sealed with the master key; the public keys of the paired devices |
 
