@@ -41,6 +41,8 @@ SIGNATURE_HEADER = "X-SSMP-Signature"  # ECDSA signature of a request (by the ap
 PQ_SIGNATURE_HEADER = "X-SSMP-Signature-PQ"  # post-quantum devices: the ML-DSA-87 signature next to the ECDSA one
 TOKEN_HEADER = "X-SSMP-Token"  # unsigned calls, when Sealish has a passphrase: the token of that one call
 MAC_HEADER = "X-SSMP-Mac"  # signed calls and their answers: the HMAC under the device's request key
+SSMP_HEADERS = (PROTOCOL_HEADER, DEVICE_HEADER, TIME_HEADER, NONCE_HEADER, SIGNATURE_HEADER, PQ_SIGNATURE_HEADER,
+                TOKEN_HEADER, MAC_HEADER)  # every header a check reads
 UNSIGNED_PATHS = tuple(r.path for r in ROUTES if not r.signed)  # the only requests without signing
 # Interface between the shared hub and each profile's plugin copy. 3: the hub's device has ``profiles``, and a
 # profile's waiting sync ends when the profile is taken from the device (an older copy would go on answering it).
@@ -64,6 +66,7 @@ PROFILE_NAME_MAX = 40  # longest profile name an app may set
 PROFILE_NAME_REFUSED = "$`\\\"'#="
 PAGE_DEFAULT, PAGE_MAX = 50, 200  # items per page for conversation and message lists
 MAX_WAIT_S = 600  # longest sync long-poll (apps in the background wait minutes, answered at once on news)
+CURSOR_MAX = 2 ** 62  # largest sync cursor taken: the database refuses a number above 2^63
 TYPING_TTL_S = 8.0  # a typing signal is shown this long unless renewed
 PAIR_LIMIT = (10, 60.0)  # at most 10 pairing attempts per 60 s, from anywhere
 # At most 10 wrong passphrase tokens per 60 s, from anywhere; more are answered 429 without being compared. Each
@@ -78,6 +81,9 @@ ID_RE = re.compile(r"[A-Za-z0-9_-]{8,64}")
 # A request nonce: base64url, 16-64 characters. No other character, so a nonce cannot carry the "|" that separates
 # the parts of the signed strings.
 NONCE_RE = re.compile(r"[A-Za-z0-9_-]{16,64}")
+# A request's time: 1-12 ASCII digits. str.isdigit() also accepts digits that int() refuses (such as "²"), and
+# int() refuses a number of several thousand digits.
+TIME_RE = re.compile(r"[0-9]{1,12}")
 
 def _plugin_version() -> str:
     """Sealish's version from plugin.yaml (shown to apps in /v1/health)."""
@@ -304,6 +310,8 @@ class ProfileApi:
         try:
             cursor = int(request.query.get("cursor", "0"))
             wait = min(MAX_WAIT_S, max(0, int(request.query.get("wait", "0"))))
+            if abs(cursor) > CURSOR_MAX:
+                raise ValueError("cursor")
         except ValueError:
             return _error(400, "bad_query", "cursor and wait must be integers.")
         if self.notifier is not None:  # a phone asks for news: it shows them itself
@@ -467,6 +475,10 @@ class Hub:
         """Check the request's MAC and signature and the app's protocol (health, pq-keys and pair: the passphrase
         token instead, when a passphrase is set; health may also come signed by a paired device). The response is
         signed, and carries its MAC, only when the request's own MAC and signature were valid."""
+        # A header byte that is not ASCII reaches Python as a character that cannot be encoded again (for the
+        # database, a MAC or a token): refused here, before any check uses the value.
+        if not (request.raw_path.isascii() and all(request.headers.get(name, "").isascii() for name in SSMP_HEADERS)):
+            return _headers(_error(400, "bad_request", "The path and the SSMP headers must be ASCII."))
         problem = _protocol_problem(request.headers.get(PROTOCOL_HEADER, "")) if request.path != "/v1/health" else None
         signed_health = request.path == "/v1/health" and DEVICE_HEADER in request.headers  # a paired app's check
         if request.path in UNSIGNED_PATHS and not signed_health:
@@ -521,7 +533,7 @@ class Hub:
                 return too_big
             chunks.append(chunk)
         body = request[BODY_KEY] = b"".join(chunks)
-        right = (timestamp.isdigit() and NONCE_RE.fullmatch(nonce) and hmac.compare_digest(
+        right = (TIME_RE.fullmatch(timestamp) and NONCE_RE.fullmatch(nonce) and hmac.compare_digest(
             token.encode(), crypto.request_token(passphrase[1], request.method, request.raw_path, timestamp, nonce,
                                                  body).encode()))
         if not right:
@@ -582,7 +594,7 @@ class Hub:
         h = request.headers
         device_id, timestamp, signature = h.get(DEVICE_HEADER, ""), h.get(TIME_HEADER, ""), h.get(SIGNATURE_HEADER, "")
         outdated = _error(426, *problem) if problem else None  # said instead of a signature refusal: more useful
-        if not (device_id and timestamp.isdigit() and NONCE_RE.fullmatch(nonce) and signature):
+        if not (device_id and TIME_RE.fullmatch(timestamp) and NONCE_RE.fullmatch(nonce) and signature):
             return None, outdated or _error(401, "unauthorized", "Calls must be signed by a paired device."), False
         device = self.devices.device(device_id)
         if device is None:
@@ -925,7 +937,9 @@ async def _json(request: web.Request) -> dict[str, Any]:
 def _page_query(request: web.Request) -> "tuple[str, int] | web.Response":
     """(before, limit) from ?before=<id>&limit=<1-200> (default 50), or a 400 answer."""
     before, limit = request.query.get("before", ""), request.query.get("limit", str(PAGE_DEFAULT))
-    if (before and not ID_RE.fullmatch(before)) or not limit.isdigit() or not 1 <= int(limit) <= PAGE_MAX:
+    # fullmatch, not isdigit(): that also accepts digits that int() refuses (such as "²").
+    if ((before and not ID_RE.fullmatch(before)) or not re.fullmatch(r"[0-9]{1,3}", limit)
+            or not 1 <= int(limit) <= PAGE_MAX):
         return _error(400, "bad_query", f"before must be an id; limit 1-{PAGE_MAX}.")
     return before, int(limit)
 
@@ -935,7 +949,7 @@ async def _run(handler, request: web.Request) -> web.Response:
     try:
         return await handler(request)
     except web.HTTPException as exc:
-        return _error(exc.status, "bad_request", exc.reason)
+        return _error(exc.status, "too_big" if exc.status == 413 else "bad_request", exc.reason)
 
 
 def _headers(response: web.Response) -> web.Response:

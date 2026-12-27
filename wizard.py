@@ -11,6 +11,13 @@ def interactive_setup() -> None:
         print(f"  Sealish: {exc.message}")
 
 
+def _port(answer: str) -> "int | None":
+    """The port an answer names (1-65535), or None. ASCII digits only: int() refuses other digits, such as "²"."""
+    if answer.isascii() and answer.isdigit() and len(answer) <= 5 and 1 <= int(answer) <= 65535:
+        return int(answer)
+    return None
+
+
 def _interactive_setup() -> None:
     """Enable Sealish for this profile; set the shared address and port only the first time (or on request)."""
     from hermes_cli.gateway_setup_wizard import confirm_reconfigure, print_setup_header, save_env_values
@@ -31,16 +38,19 @@ def _interactive_setup() -> None:
     host = port = None
     if shared is None:
         answer = prompt("  Port (shared by all profiles)", str(DEFAULT_PORT)).strip() or str(DEFAULT_PORT)
-        if not answer.isdigit():
-            print("  Port must be a number; Sealish setup skipped.")
+        port = _port(answer)
+        if port is None:  # said here: the same value would end the whole wizard inside settle_shared
+            print("  Port must be a number from 1 to 65535; Sealish setup skipped.")
             return
-        port = int(answer)
         host = prompt("  Listening address", DEFAULT_HOST).strip() or DEFAULT_HOST
     else:
         print(f"  Shared listener: {shared['host']}:{shared['port']} (used by every Sealish profile).")
         if prompt_yes_no("  Change it for all profiles?", False):
             answer = prompt("  Port", str(shared["port"])).strip() or str(shared["port"])
-            port = int(answer) if answer.isdigit() else shared["port"]
+            port = _port(answer)
+            if port is None:
+                print(f"  Port must be a number from 1 to 65535; keeping {shared['port']}.")
+                port = shared["port"]
             host = prompt("  Listening address", shared["host"]).strip() or shared["host"]
     current_app = (shared or {}).get("app_address", "")
     print("  Address for apps: the host:port your phone uses to reach Sealish (LAN IP, Tailscale name, or the")

@@ -208,7 +208,7 @@ def open_json(env: Any, kek_for: Callable[[str], Optional[bytes]], aads: Callabl
     """JSON value of an envelope."""
     try:
         return json.loads(open_envelope(env, kek_for, aads))
-    except ValueError as exc:
+    except (ValueError, RecursionError) as exc:  # RecursionError: JSON nested too deep
         raise CryptoError("not JSON") from exc
 
 
@@ -806,7 +806,11 @@ class Keyring:
         handed out for them (only ``store.relock_all`` seals stored items again and deletes the older KEKs)."""
         kek_id, kek = secrets.token_hex(8), new_key()
         with self._lock:
-            self._db.execute("INSERT INTO keks (id, wrapped, created) VALUES (?, ?, ?)",
+            # The newest KEK is the one with the latest time (``current``). After the machine's clock was set
+            # back, the time now is earlier than a stored KEK's: the new one is then given a time just after
+            # the latest stored (1 ms), in the same statement, so it is the current one.
+            self._db.execute("INSERT INTO keks (id, wrapped, created) SELECT ?, ?, "
+                             "MAX(?, COALESCE((SELECT MAX(created) FROM keks), 0) + 0.001)",
                              (kek_id, self.wrap(kek, f"{V}|kek|{kek_id}"), time.time()))
         self._cache[kek_id] = kek
         return kek_id

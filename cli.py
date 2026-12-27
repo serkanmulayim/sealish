@@ -23,6 +23,7 @@ import socket
 import subprocess
 import time
 import uuid
+import warnings
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -197,19 +198,23 @@ def _profile_home(name: str) -> Path:
 
 
 def _run_hermes(profile: str, *args: str) -> None:
-    """Run `hermes [-p profile] <args>` as a child process; exits if it fails."""
+    """Run `hermes -p profile <args>` as a child process; exits if it fails."""
     from hermes_cli.chat_launch import hermes_command
-    argv = hermes_command((["-p", profile] if profile != "default" else []) + list(args))
+    # The main profile is named too ("-p default"): without the flag the child would run in this process's
+    # profile, which it inherits through HERMES_HOME.
+    argv = hermes_command(["-p", profile, *args])
     done = subprocess.run(argv, capture_output=True, text=True)  # its output is shown only when it fails
     if done.returncode != 0:
         print(done.stdout + done.stderr)
-        raise SystemExit(f"sealish: `hermes {'-p ' + profile + ' ' if profile != 'default' else ''}{' '.join(args)}` failed")
+        raise SystemExit(f"sealish: `hermes -p {profile} {' '.join(args)}` failed")
 
 
 def link_into(name: str) -> Path:
     """Link this Sealish into profile ``name`` (``<profile>/plugins/sealish`` → this copy); returns the link."""
     source = Path(__file__).resolve().parent
     link = _profile_home(name) / "plugins" / "sealish"
+    if not link.is_symlink() and link.exists() and link.resolve() == source:
+        return link  # this profile holds the copy the others link to: nothing to link, nothing to remove
     if link.is_symlink():
         if link.resolve() == source:
             return link
@@ -229,16 +234,17 @@ def _setup_other(args: argparse.Namespace) -> None:
         raise SystemExit("sealish: that is this profile; run setup without a profile name")
     link_into(name)
     _run_hermes(name, "plugins", "enable", "sealish")
-    forwarded = ["sealish", "setup"]
-    for flag, value in (("--host", args.host), ("--port", args.port), ("--app-address", args.app_address),
-                        ("--name", args.name or None)):
-        if value is not None:
-            forwarded += [flag, str(value)]
-    if getattr(args, "tls_proxy", None) is not None:
-        forwarded.append("--tls-proxy" if args.tls_proxy else "--no-tls-proxy")
-    if args.yes:
-        forwarded.append("--yes")
-    _run_hermes(name, *forwarded, "--quiet")
+    # The PIN and the shared settings are settled here, not in the child: the child's output is captured, so a
+    # question it asked (the PIN, a changed listener, phones to revoke) would not be seen.
+    settle_key_file()
+    confirm = (lambda q: True) if args.yes else _ask
+    tls_proxy, ecc_only = getattr(args, "tls_proxy", None), getattr(args, "ecc_only_phones", None)
+    given = any(v is not None for v in (args.host, args.port, args.app_address, tls_proxy))
+    if given or load_shared_config() is None:
+        settle_shared(args.host, args.port, confirm, args.app_address, tls_proxy)
+    if ecc_only is not None:
+        settle_ecc_only(ecc_only, confirm)
+    _run_hermes(name, "sealish", "setup", *(["--name", args.name] if args.name else []), "--yes", "--quiet")
 
 
 def _disable_other(name: str) -> None:
@@ -275,7 +281,9 @@ def post_quantum_line() -> str:
     """Whether this Sealish pairs phones in post-quantum mode, for `status` (there is no setting: it depends only on
     what this Hermes's Python can do)."""
     if crypto.pq_available():
-        return (f"on for every phone that supports it (Android 17+, iOS 26+); others pair with P-256 "
+        others = ("pair with P-256" if (load_shared_config() or {}).get("allow_ecc_only_phones", False)
+                  else "are refused")
+        return (f"on for every phone that supports it (Android 17+, iOS 26+); others {others} "
                 f"(each phone's mode: {_cmd()} devices)")
     return f"not available, every phone pairs with P-256: {PQ_MISSING}"
 
@@ -703,7 +711,9 @@ def address_warning(route: str, address: str) -> Optional[str]:
 def print_route_help(route: str, shared: dict) -> None:
     """What else is needed for the chosen route, with this setup's values."""
     port = shared["port"]
-    if route == "2":
+    if route == "2" and shared["host"] != "0.0.0.0":
+        print(f"Sealish accepts connections at {shared['host']}:{port}.")
+    elif route == "2":
         print(f"Sealish accepts connections on all of this machine's networks at port {port}.")
     elif route == "1":
         print(f"Sealish accepts connections from this machine only (127.0.0.1:{port}). Start one forwarder:")
@@ -776,12 +786,28 @@ def _prompt(question: str, default: str = "") -> str:
 
 
 def _secret(question: str) -> str:
-    """A hidden answer from the terminal (setup cancelled on EOF)."""
-    try:
-        return getpass.getpass(f"{question}: ")
-    except (EOFError, KeyboardInterrupt):
-        print()
-        raise SystemExit("sealish: cancelled")
+    """A hidden answer from the terminal (cancelled on EOF). An answer that would be shown on the screen is
+    refused, as the PIN's is (``keyfile.ask_hidden``)."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", getpass.GetPassWarning)  # no fallback that shows what is typed
+        try:
+            return getpass.getpass(f"{question}: ")
+        except getpass.GetPassWarning:
+            raise SystemExit("sealish: this terminal would show what is typed; run the command in a terminal "
+                             "that can hide it") from None
+        except (EOFError, KeyboardInterrupt):
+            print()
+            raise SystemExit("sealish: cancelled")
+
+
+def _on_off_or_keep(question: str) -> str:
+    """ "on" or "off" for an answer of y or n, "" for Enter: a setting that every served profile has of its own
+    is changed only by an answer, since one profile's value is not the others'."""
+    while True:
+        answer = _prompt(f"{question} (y/n; Enter keeps each profile's setting)").lower()[:1]
+        if answer in ("", "y", "n"):
+            return {"": "", "y": "on", "n": "off"}[answer]
+        print("  Answer y or n, or press Enter.")
 
 
 def ask_passphrase() -> str:
@@ -812,7 +838,8 @@ def interactive_setup_all() -> None:
         print(CONTAINER_HINT)
     while (route := _prompt("Choose 1, 2 or 3 (details: the setup docs)", current)) not in ("1", "2", "3"):
         print("  Answer 1, 2 or 3.")
-    host = "0.0.0.0" if route == "2" else DEFAULT_HOST
+    # An unchanged route keeps the saved listen address: it may be one address of this machine, set with --host.
+    host = shared["host"] if shared and route == current else ("0.0.0.0" if route == "2" else DEFAULT_HOST)
     print(f"  Apps trust {PUBLIC if route == '3' else PINNED}.")
     if shared and route != current and "3" in (route, current):
         print("  Switching to or from the proxy route: apps paired before must pair again.")
@@ -837,8 +864,10 @@ def interactive_setup_all() -> None:
     if ecc_only_note():
         print(ecc_only_note())
     allowed = load_shared_config()["allow_ecc_only_phones"]
-    answer = _prompt(f"{ECC_ONLY_QUESTION} (y/n)", "y" if allowed else "n").lower()
-    settle_ecc_only(not answer.startswith("n"), _ask)
+    # Only y or n: any other answer (a slip of the finger) is asked again, never read as "allow".
+    while (answer := _prompt(f"{ECC_ONLY_QUESTION} (y/n)", "y" if allowed else "n").lower()[:1]) not in ("y", "n"):
+        print("  Answer y or n.")
+    settle_ecc_only(answer == "y", _ask)
     print(f"\nPairing passphrase (optional). {PASSPHRASE_HELP}")
     if load_passphrase():
         answer = _prompt("A passphrase is set. Keep, change or remove it? (k/c/r)", "k").lower()
@@ -856,6 +885,8 @@ def interactive_setup_all() -> None:
     for i, (name, on) in enumerate(profiles, 1):
         print(f"  {i}) {name}{'  (served)' if on else ''}")
     current = ",".join(str(i) for i, (_, on) in enumerate(profiles, 1) if on)
+    if not current:  # nothing is served yet: Enter serves this profile, not none
+        current = next((str(i) for i, (name, _) in enumerate(profiles, 1) if name == profile_id()), "")
     while True:
         chosen = choose_profiles(_prompt("Profiles to serve in the app (numbers or names, comma-separated)", current),
                                  [name for name, _ in profiles])
@@ -882,23 +913,21 @@ def interactive_setup_all() -> None:
     if served:
         print(f'\nHome chat ("{DEFAULT_HOME_NAME}"): cron results (`deliver: sealish`) and `hermes send --to sealish` '
               "arrive there.")
-        state = "on" if _prompt("Turn it on for the served profiles? (y/n)", "y" if home_on() else "n"
-                                ).lower().startswith("y") else "off"
-        for name in served:
+        state = _on_off_or_keep("Turn it on for the served profiles?")
+        for name in served if state else []:
             if name == profile_id():
                 set_home(state)
             else:
                 _run_hermes(name, "sealish", "home", state)
-        print(f"  ✓ Home chat {state}.")
+        print(f"  ✓ Home chat {state}." if state else "  Kept.")
         print("\nVoice messages: the app records them and Hermes transcribes them (models: stt.provider in Hermes).")
-        state = "on" if _prompt("Turn them on for the served profiles? (y/n)", "y" if voice_set() else "n"
-                                ).lower().startswith("y") else "off"
-        for name in served:
+        state = _on_off_or_keep("Turn them on for the served profiles?")
+        for name in served if state else []:
             if name == profile_id():
                 save_env_values(**{VOICE_ENV: "true" if state == "on" else "false"})
             else:
                 _run_hermes(name, "sealish", "voice", state)
-        print(f"  ✓ Voice messages {state}.")
+        print(f"  ✓ Voice messages {state}." if state else "  Kept.")
     print("\nDone. Restart the gateway: hermes gateway restart")
     print(f"Then pair your phone: {_cmd()} pair")
 
@@ -978,9 +1007,11 @@ def _handle(args: argparse.Namespace) -> None:
     if args.sealish_cmd == "setup" and getattr(args, "profile", None):
         _setup_other(args)
         return
-    if (args.sealish_cmd == "setup" and not any(getattr(args, k, None) for k in ("host", "port", "app_address", "name",
-                                                                               "yes", "quiet"))
-            and getattr(args, "tls_proxy", None) is None and getattr(args, "ecc_only_phones", None) is None
+    # No flag at all starts the questions. "Given" is "not None" for the flags that take a value: an empty one
+    # (--app-address "" takes the address out of the QR) is still a flag.
+    if (args.sealish_cmd == "setup" and not any(getattr(args, k, None) for k in ("name", "yes", "quiet"))
+            and all(getattr(args, k, None) is None for k in ("host", "port", "app_address", "tls_proxy",
+                                                             "ecc_only_phones"))
             and os.isatty(0) and os.isatty(1)):
         if messaging_missing():
             raise SystemExit(f"sealish: {MESSAGING_HINT}")
@@ -1013,7 +1044,7 @@ def _handle(args: argparse.Namespace) -> None:
             print(f"Sealish enabled for profile '{profile_id()}'. Restart the gateway: hermes gateway restart. "
                   f"Then pair: {_cmd()} pair")
             print_route_help(route_of(shared), shared)
-            if route_of(shared) == "2":
+            if route_of(shared) == "1":
                 print(f"For phones on this machine's network instead: {_cmd()} setup --host 0.0.0.0 --yes")
             if not shared.get("app_address"):
                 print(f"Tip: `{_cmd()} setup --app-address <host:port>` puts the phone's address into the pairing QR.")

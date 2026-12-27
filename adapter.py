@@ -107,6 +107,11 @@ def _command_list() -> list[dict[str, str]]:
     return sorted(items, key=lambda i: i["name"])
 
 
+def _is_index(value: str) -> bool:
+    """Whether a card's answer is a plain number. ASCII digits only: int() refuses other digits, such as "²"."""
+    return value.isascii() and value.isdigit()
+
+
 def _delete_hermes_sessions(chat_id: str) -> bool:
     """Delete this profile's Hermes sessions (transcripts) of one Sealish chat; False if one is busy or deleting failed.
 
@@ -219,6 +224,9 @@ class SealishAdapter(BasePlatformAdapter):
     """One profile's Sealish adapter: its conversations, served through the gateway's shared listener."""
 
     MAX_MESSAGE_LENGTH = MAX_MESSAGE_LENGTH
+    # Replies arrive whole (edit_message refuses). Hermes assumes an adapter can edit unless this says no, and
+    # with streaming on it would then send the start of a reply and its whole text as two messages.
+    SUPPORTS_MESSAGE_EDITING = False
 
     def __init__(self, config: PlatformConfig):
         super().__init__(config=config, platform=Platform(PLATFORM))
@@ -352,8 +360,13 @@ class SealishAdapter(BasePlatformAdapter):
 
     async def _delete_sessions_in_scope(self, conversation_id: str) -> bool:
         """Delete Hermes's sessions of a deleted chat inside this profile's scope; False = busy, retried later."""
-        done = await asyncio.get_running_loop().create_task(
-            asyncio.to_thread(_delete_hermes_sessions, conversation_id), context=self._context.copy())
+        try:
+            done = await asyncio.get_running_loop().create_task(
+                asyncio.to_thread(_delete_hermes_sessions, conversation_id), context=self._context.copy())
+        except Exception as exc:  # e.g. Hermes's session store cannot be read now: kept as pending, tried again
+            logger.warning("sealish: Hermes's sessions of chat %s could not be deleted now: %s",
+                           conversation_id[:8], type(exc).__name__)
+            done = False
         if self._store:
             self._store.set_hermes_delete_pending(conversation_id, not done)
         return done
@@ -650,6 +663,10 @@ class SealishAdapter(BasePlatformAdapter):
             return 404, "No such card."
         info = self._cards.get(message_id)
         if info is None or message["body"].get("state") != "open":
+            if message["body"].get("state") == "open":
+                # Stored as open, but nothing waits for it (the gateway restarted since): closed now, so the app
+                # stops offering its buttons.
+                self._close_card(message_id, "expired", "")
             return 409, "This question is no longer open."
         extra = self.config.extra or {}
         if info["kind"] in ("choice", "model", "confirm"):
@@ -679,7 +696,7 @@ class SealishAdapter(BasePlatformAdapter):
                 return 409, "This question is no longer open."
             self._close_card(message_id, "answered", "Other: type your answer as a message")
             return 200, ""
-        if not value.isdigit() or int(value) >= len(info["choices"]):
+        if not _is_index(value) or int(value) >= len(info["choices"]):
             return 400, "Unknown choice."
         choice = info["choices"][int(value)]
         if not resolve_gateway_clarify(info["clarify_id"], choice):
@@ -703,7 +720,7 @@ class SealishAdapter(BasePlatformAdapter):
             await self._schedule_delivery(self._store.plain(wire))
             return 200, ""
         count = len(info["picks"] if info["kind"] == "model" else info["values"])
-        if not value.isdigit() or int(value) >= count:
+        if not _is_index(value) or int(value) >= count:
             return 400, "Unknown choice."
         from gateway.approval_actor import picker_refusal, refusal_text
         if requester := picker_refusal(info["callback"], OWNER, extra=extra):

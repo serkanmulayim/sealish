@@ -726,7 +726,10 @@ class Store:
 
     def open_title(self, conversation_id: str, env: Any) -> str:
         """Plain text of a title envelope."""
-        return crypto.open_envelope(env, self.keyring.get, lambda k: crypto.title_aad(conversation_id, k)).decode()
+        try:
+            return crypto.open_envelope(env, self.keyring.get, lambda k: crypto.title_aad(conversation_id, k)).decode()
+        except UnicodeDecodeError as exc:  # an app sealed bytes that are no text
+            raise crypto.CryptoError("not text") from exc
 
     def _seal_body(self, conversation_id: str, message_id: str, sender: str, mtype: str, body: dict) -> str:
         """A message body envelope as stored (JSON text)."""

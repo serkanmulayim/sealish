@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # Runs Sealish's tests inside Hermes: finds or downloads hermes-agent at the pinned commit, prepares its test
-# environment, then runs tests/test_sealish.py, tests/test_devices.py and tests/notifications with Hermes's own
-# test runner.
+# environment, then runs the test files named at the end of this script with Hermes's own test runner.
 #
 #   tests/run.sh                                  # uses $HERMES_AGENT_DIR, ../hermes-agent, or downloads it
 #   HERMES_AGENT_DIR=/path/to/hermes-agent tests/run.sh
@@ -36,8 +35,9 @@ if [ "$HEAD" != "$PIN" ]; then
     echo "Note: hermes-agent is at ${HEAD:0:12}; Sealish's tests are pinned to ${PIN:0:12}."
 fi
 
-# Make sure nothing from this run keeps running, also after a failure or Ctrl-C.
-cleanup() { pkill -f "$SEALISH/tests/" 2>/dev/null || true; }
+# Make sure nothing from this run keeps running, also after a failure or Ctrl-C. Only this run's process group
+# (-g 0): another test run of the same checkout, started elsewhere, is left alone.
+cleanup() { pkill -g 0 -f "$SEALISH/tests/" 2>/dev/null || true; }
 trap cleanup EXIT INT TERM
 
 cd "$AGENT"
@@ -46,4 +46,4 @@ cd "$AGENT"
 # No model is called, so no API keys are passed to the tests.
 OPENROUTER_API_KEY="" OPENAI_API_KEY="" NOUS_API_KEY="" ANTHROPIC_API_KEY="" \
     scripts/run_tests.sh "$SEALISH/tests/test_sealish.py" "$SEALISH/tests/test_devices.py" \
-    "$SEALISH/tests/test_keyfile.py" "$SEALISH/tests/notifications"
+    "$SEALISH/tests/test_keyfile.py" "$SEALISH/tests/test_setup_and_refusals.py" "$SEALISH/tests/notifications"

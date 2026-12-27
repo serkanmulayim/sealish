@@ -27,7 +27,8 @@ Hermes, profile or model is needed.
    (git-ignored) at the commit in `tests/hermes-agent.pin`, the version the tests are known to pass with.
 2. Prepares Hermes's isolated test environment (`setup-hermes.sh --runtime-only --test-environment`). The first run
    downloads Hermes's pinned Python and libraries; later runs are quick.
-3. Runs `tests/test_sealish.py`, `tests/test_devices.py`, `tests/test_keyfile.py` and `tests/notifications/` with Hermes's test runner
+3. Runs `tests/test_sealish.py`, `tests/test_devices.py`, `tests/test_keyfile.py`,
+   `tests/test_setup_and_refusals.py` and `tests/notifications/` with Hermes's test runner
    (`scripts/run_tests.sh`).
 
 `tests/test_devices.py` holds the tests of [the device's type](encryption-and-pairing-protocol.md#the-devices-type)
@@ -37,6 +38,10 @@ and of [the profiles of a phone](setup.md#31-profiles-of-a-phone).
 change of it, a stop at each step, and the gateway's start with and without the PIN. The fixture of every test
 file sets Sealish up with a test PIN. `tools/echo_gateway.py` uses `SEALISH_PIN`, else a fixed test PIN that it
 prints; another process that opens its home needs the same PIN in `SEALISH_PIN`.
+
+`tests/test_setup_and_refusals.py` holds the tests of what the [setup](setup.md#2-setup) questions change and
+keep, of malformed requests (each gets its refusal, none a 500), of the order of the encryption keys after a
+clock change, and of the adapter when Hermes's side fails.
 
 `tests/notifications/` holds the tests of the [notifications through ntfy](notifications.md). Most of them start the
 real ntfy program (never a stand-in for the server) and are skipped when this machine has none with a server in it.
