@@ -64,7 +64,7 @@ ROUTES: tuple[Route, ...] = (
     Route("DELETE", "/v1/p/{profile}/conversations/{item_id}", "delete_conversation", True,
           "Delete a conversation (and Hermes's sessions of it)", None, "Deleted", (404,)),
     Route("PATCH", "/v1/p/{profile}/conversations/{item_id}", "rename_conversation", True,
-          "Rename a conversation (sealed title)", "RenameRequest", "ConversationResponse", (400, 404, 409, 410)),
+          "Rename a conversation (sealed title)", "RenameRequest", "ConversationResponse", (400, 404, 409)),
     Route("POST", "/v1/p/{profile}/messages", "send", True, "Send a message (idempotent on id)", "SendRequest",
           "MessageResponse", (400, 404, 409, 410, 413)),
     Route("GET", "/v1/p/{profile}/sync", "sync", True, "Events after a cursor; long-poll up to wait seconds", None,
@@ -130,7 +130,8 @@ SCHEMAS: dict[str, Any] = {
                                      "the device's ML-KEM key"}}),
                   "keys": {"type": "array", "items": _obj({"id": _STR, "key": {
                       **_B64, "description": "KEK sealed with HKDF(ECDH(x, agreement key), \"kek\"); for a "
-                      "post-quantum device with HKDF-SHA384(ECDH secret + ML-KEM secret, \"kek\")"}})}},
+                      "post-quantum device with HKDF-SHA384(ECDH secret + ML-KEM secret + delivery key, \"kek\"), "
+                      "the delivery key being HKDF-SHA384(device secret, \"kek-delivery\")"}})}},
                  ["current", "epk", "keys"]),
     "Profile": _obj({"id": _STR, "name": _STR, "voice": {"type": "boolean"}}, ["id", "name"]),
     "Ntfy": _obj({"url": {**_STR, "description": "the ntfy server as phones reach it: https://<Tailscale name>:<port>"},

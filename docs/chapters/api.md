@@ -11,9 +11,9 @@
 
 ## 1. Basics
 
-- Machine-readable spec: [`docs/openapi.json`](../openapi.json) (OpenAPI 3.1; open it in any OpenAPI viewer, e.g.
-  editor.swagger.io). It is generated from `openapi.py`, the route table the server itself registers:
-  `python tools/openapi.py` (or `--check` in CI).
+- Machine-readable spec: [`docs/openapi.json`](../openapi.json) (OpenAPI 3.1; open it in any OpenAPI viewer). It
+  is generated from `openapi.py`, the route table the server itself registers: `python tools/openapi.py` (a test
+  fails while it is stale).
 - JSON over HTTPS. Keys, encryption, pairing and request signing are described in
   [Encryption and pairing](encryption-and-pairing-protocol.md).
 - One server = one Hermes deployment with any number of **profiles**; each profile's requests are under
@@ -28,8 +28,7 @@
 - **Protocol version**: an integer. The app sends the one it speaks as `X-SSMP-Protocol: <n>` on every request
   except `health`. `health` lists what Sealish serves: `protocol: {min, max, deprecated}`. Outside `min`..`max`,
   requests get 426 with `app_outdated` (update the app) or `server_outdated` (update Sealish); a version in
-  `deprecated` still works, and the app shows that it should be updated. The header is
-  [not part of the signed string](encryption-and-pairing-protocol.md#6-signed-requests-and-responses).
+  `deprecated` still works, and the app shows that it should be updated.
 
 ## 2. Endpoints
 
@@ -44,7 +43,7 @@ what post-quantum mode adds is listed under it.
 
 | Request | Signed | Body / query | Response |
 |---|---|---|---|
-| `GET /v1/health` | no | – | `{server:"sealish", version, protocol:{min, max, deprecated}, post_quantum}`: `post_quantum` true when this Sealish pairs capable phones in [post-quantum mode](encryption-and-pairing-protocol.md#the-two-modes) (false: its Python lacks the algorithms) |
+| `GET /v1/health` | no | – | `{server:"ssmp", version, protocol:{min, max, deprecated}, post_quantum}`: `post_quantum` true when this Sealish pairs capable phones in [post-quantum mode](encryption-and-pairing-protocol.md#the-two-modes) (false: its Python lacks the algorithms) |
 | `GET /v1/pq-keys` | no | – | `{kem, dsa}`: Sealish's ML-KEM-1024 and ML-DSA-87 public keys, base64url; the app checks them against the fingerprint in the QR ([pairing](encryption-and-pairing-protocol.md#steps-in-post-quantum-mode)). `404 pq_unavailable` when this Sealish's Python lacks the algorithms |
 | `POST /v1/pair` | no | `{epk, box}` ([pairing](encryption-and-pairing-protocol.md#4-pairing)) | `{epk, box}` |
 | `GET /v1/keys` | yes | – | `{current, epk, keys:[{id, key}]}` ([key delivery](encryption-and-pairing-protocol.md#5-key-delivery)): every KEK Sealish hands out. After a [relock](revoke-rotate-relock.md#4-relock) older KEKs are no longer listed; the app keeps the ones it has for its cache |
@@ -115,7 +114,7 @@ sequenceDiagram
 ```
 
 ```
-{"id": "…", "conversation_id": "…", "sender": "user|agent", "type": "text|file|card|metrics",
+{"id": "…", "conversation_id": "…", "sender": "user|agent", "type": "text|file|card|metrics|transcript",
  "enc": {"v": 1, "kek": "…", "dek": "…", "ct": "…"}, "status": "sent|delivered|failed", "created": <Unix time in seconds>}
 ```
 
@@ -184,11 +183,11 @@ does not have it calls `GET /v1/keys` before it seals anything, and a message se
 ## 6. Errors and limits
 
 Errors: HTTP status plus `{"error": {"code", "message"}}`; `unauthorized` for a revoked device adds
-`error.device`, its id, and `passphrase_changed` adds `salt` next to `error`
+`error.device`, its id, `bad_time` adds `server_time` and `passphrase_changed` adds `salt`, both next to `error`
 ([a passphrase change](encryption-and-pairing-protocol.md#a-passphrase-change)) ([refusals](encryption-and-pairing-protocol.md#refusals)). Codes: `unauthorized` / `bad_signature` / `bad_time` /
 `replayed` / `pq_signature_required` / `mac_required` / `bad_mac` / `passphrase_changed` (401), `pq_expected` / `pq_unavailable` (403, pairing in the wrong
 [mode](encryption-and-pairing-protocol.md#steps-in-post-quantum-mode)), `pq_required` (403, pairing with P-256 only while [ECC-only phones](setup.md#ecc-only-phones) are refused, which is the default; apps show its `message`), `bad_code` / `bad_passphrase` / `passphrase_required` / `not_allowed` (403), `unknown_profile` / `not_found` (404), `card_closed` /
-`exists` / `last_profile` / `old_key` (409), `deleted` (410), `too_big` (413), `app_outdated` / `server_outdated` / `bad_protocol` (426),
+`exists` / `last_profile` / `old_key` / `notifications_off` (409), `deleted` (410), `too_big` (413), `app_outdated` / `server_outdated` / `bad_protocol` (426),
 `rate_limited` (429); 400: `bad_pairing`, `bad_enc`, `bad_type`, `bad_value`, `bad_id`, `bad_text`, `bad_title`, `bad_name`,
 `bad_file`, `bad_query`, `bad_request`, `empty`.
 
@@ -196,7 +195,7 @@ Errors: HTTP status plus `{"error": {"code", "message"}}`; `unauthorized` for a 
 |---|---|
 | Request body (JSON requests) | 256 KB |
 | File | 25 MB before encryption |
-| Uploads without a message | An upload for a conversation that does not exist yet waits for its message: at most 100 MB of them at a time (more get 429), each deleted after an hour |
+| Uploads without a message | An upload for a conversation that does not exist yet waits for its message: at most 100 MB of them at a time (more get 429). One older than an hour is deleted when the next upload arrives |
 | Message text | 100,000 characters |
 | Long-poll wait | 600 s |
 | Pairing attempts | 10 per minute per server; a code dies after 5 wrong guesses |
@@ -204,6 +203,5 @@ Errors: HTTP status plus `{"error": {"code", "message"}}`; `unauthorized` for a 
 | Wrong MACs | 10 per minute per device; more get 429 (the right MAC is never limited) |
 | Pairing code | 8 characters from 30 (≈ 39 bits), 5 minutes, single use; a new code ends the earlier ones |
 | Signed request time | within 5 minutes of Sealish's clock |
-| Protocol version check | `pq-keys` and `pair`: before the token. Signed requests: after the MAC and the signatures, and its 426 is then signed; with a wrong MAC or signature the 426 is not signed ([order of the checks](encryption-and-pairing-protocol.md#refusals)). `health` is not checked |
 
 [← Docs index](../index.md)

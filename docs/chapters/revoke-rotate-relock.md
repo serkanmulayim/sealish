@@ -32,8 +32,7 @@ and a rotate relocks only with `--relock`.
 
 - A passphrase change is none of the three. It replaces every device's
   [request key](encryption-and-pairing-protocol.md#the-request-mac) and changes no KEK. A device that is not
-  revoked is given the new salt and asks for the new passphrase: it is kept out only while that passphrase is not
-  typed on it.
+  revoked is given the new salt and asks for the new passphrase, so a lost phone is revoked first.
 - After a revoke alone, the device still holds its KEKs. Sealish refuses it, but those KEKs open whatever is
   sealed with them, if the ciphertext is obtained another way (another phone's traffic, a copy of `chats.db`).
 - No operation takes back what a device already downloaded.

@@ -17,7 +17,7 @@
 ```
 # install and set up: once, in the main profile
 hermes plugins install serkanmulayim/sealish     # answer y to "Enable 'sealish' now?"
-hermes sealish setup                             # route, address, ECC-only phones, passphrase, profiles, home chat (section 2)
+hermes sealish setup                             # PIN, route, address, ECC-only phones, passphrase, profiles, home chat, voice (section 2)
 hermes gateway restart                         # also restarts the gateway's other platforms
 hermes sealish pair                              # QR for your app: one use, 5 minutes
 
@@ -34,6 +34,7 @@ hermes sealish ntfy [on|off|test]                # "You have messages" through n
 hermes sealish rotate-keys                       # new encryption key for what comes after; stored messages keep theirs
 hermes sealish rotate-keys --relock              # also encrypt stored messages again and delete the older keys
 hermes sealish pin                               # change the PIN that seals the key file (section 9)
+hermes sealish setup <profile>                   # serve one more profile (from the main profile)
 hermes sealish disable <profile>                 # stop serving one profile
 hermes -p <profile> sealish setup --name <name>  # rename a profile in apps (or long-press it in the app)
 hermes plugins update sealish                    # update for every profile, then: hermes gateway restart
@@ -48,7 +49,8 @@ hermes plugins remove sealish
 - If Hermes's messaging extra is missing, `setup` says so and shows the command:
   `hermes pm install --extra messaging`.
 - Every command that needs the keys asks for the [PIN](#9-the-pin-of-the-key-file): `pair`, `devices`,
-  `assign`, `revoke`, `rotate-keys`, `status`, `ntfy test`, `pin`, and a `setup` that looks at the paired phones.
+  `assign`, `revoke`, `rotate-keys`, `status`, `ntfy test`, `pin`, a `setup` that looks at the paired phones,
+  and `hermes send --to sealish` (a script gives it in `SEALISH_PIN`).
   These do not: `disable`, `home`, `voice`, `passphrase`, `ntfy on` and `off`, and `purge`.
 
 ## 2. Setup
@@ -183,7 +185,7 @@ its profiles.
 ### 3.1 Profiles of a phone
 
 A paired phone reaches every profile, also the ones added later, unless it is **assigned** profiles: then it
-reaches these and no other. An assigned list with nothing in it means no profile.
+reaches these and no other.
 
 ```mermaid
 sequenceDiagram
@@ -209,7 +211,7 @@ sequenceDiagram
 | The device | Named by its id or its first 6 or more characters (`hermes sealish devices`). Only a paired phone that is not revoked can be assigned |
 | Counts | From the phone's next request, without a new pairing and without a gateway restart. A [`sync`](api.md#4-sync) that is waiting ends within seconds |
 | A profile that is not assigned | Is not in the phone's list, and answers every request as a profile that is not there (`404 unknown_profile`). The phone gets no [notification](notifications.md#1-what-it-does) of it |
-| Shown | `hermes sealish devices`: `every profile`, `none`, or the ids |
+| Shown | `hermes sealish devices`: `every profile`, or the ids |
 | Kept | With the phone's entry in `deployment.db`: the ids of its profiles plain, like the ids themselves; the type sealed |
 | The log | An assignment is logged with the phone's id and the number of profiles, never their ids |
 | The keys | All paired phones hold the same keys ([devices](encryption-and-pairing-protocol.md#8-devices)), also a phone with some profiles only. The limit is in what Sealish answers: it gives such a phone nothing of another profile |
@@ -275,9 +277,9 @@ keys, and the key files) and of each profile (`chats.db` and `blobs`). Copy thes
 
 1. `hermes sealish disable <profile>` for each served profile (and `hermes sealish disable` for the main one), then
    `hermes gateway restart`.
-2. Optionally `hermes sealish purge`: it deletes Sealish's data folders for every profile. It refuses while a profile
-   still serves Sealish or Sealish still answers on its port, shows what it will delete, and asks twice. There is no
-   backup: every phone must pair again. `--dry-run` only shows what it would delete. It also takes away what ran
+2. Optionally `hermes sealish purge`, in a terminal: it deletes Sealish's data folders for every profile. It
+   refuses while a profile still serves Sealish or Sealish still answers on its port, shows what it will delete,
+   and asks twice. There is no backup: every phone must pair again. `--dry-run` only shows what it would delete. It also takes away what ran
    for Sealish outside those folders:
    - an [ntfy server](notifications.md) that Sealish started and that still runs (it normally stops with the
      gateway);

@@ -44,7 +44,7 @@ how requests and responses are signed.
 | Used by | A device that lists no [capabilities](#capabilities): a phone older than Android 17 or iOS 26, or an older app version | A device that lists the capabilities `ml-kem-1024` and `ml-dsa-87` (Android 17 or newer, iOS 26 or newer) |
 | Key agreement | ECDH on P-256 | ECDH on P-256 **and** ML-KEM-1024; both secrets go into every derived key |
 | Signatures | ECDSA on P-256 | ECDSA on P-256 **and** ML-DSA-87, over the same string; both are checked |
-| Hash and HKDF | SHA-256 | SHA-384 |
+| Hash and HKDF | SHA-256 | SHA-384. ECDSA signs with SHA-256 in both modes |
 | Version string in AADs and signed strings | `ssmp/v1` | `ssmp/v2` |
 | Extra wire fields | none | `pq` objects and the `X-SSMP-Signature-PQ` header |
 
@@ -54,12 +54,10 @@ and then, under a heading that names post-quantum mode, only what that mode adds
 
 Rules that hold across the modes:
 
-- A P-256 pairing is refused unless the setup setting
-  [allows ECC-only phones](setup.md#ecc-only-phones). A device paired in P-256 mode before keeps working until it
-  is revoked. `hermes sealish devices` and the app's Settings show each device's mode; `pair`, `devices` and
-  `status` name the P-256 devices in a warning.
+- A device paired in P-256 mode keeps working until it is revoked, also while P-256 pairing is refused.
+  `hermes sealish devices` shows each device's mode; `pair`, `devices` and `status` name the P-256 devices in a
+  warning.
 - A device paired in post-quantum mode is never accepted or served in P-256 mode.
-- A device paired in P-256 mode stays in it until it pairs again.
 - A Hermes whose Python cannot do ML-KEM or ML-DSA (its `cryptography` needs OpenSSL 3.5 or newer) has P-256
   mode only: the QR has no fingerprint, and no phone can pair unless the setup setting allows ECC-only phones.
   `hermes sealish status`, `pair` and the log say why.
@@ -260,10 +258,10 @@ text is pasted into it. The content is `ssmp1.` + base64url of these bytes:
 | 0 or 16 | salt of the passphrase, present only with bit 1 |
 | 0 or 48 | fingerprint of Sealish's post-quantum keys ([keys](#keys-in-post-quantum-mode)), present only with bit 2 |
 
-Every QR carries all three: the P-256 pairing key itself, the certificate hash and the fingerprint. A capable
-phone uses all three; another phone uses the first two and ignores the third. An app build from before bit 2
-refuses the QR and asks for an update. A Hermes without the algorithms prints the QR without bit
-2 and the fingerprint.
+A capable phone uses the pairing key, the certificate hash and the fingerprint; another phone ignores the
+fingerprint. An app build from before bit 2 refuses the QR and asks for an update. A Hermes without the
+algorithms prints a QR without bit 2 and the fingerprint, and only while
+[ECC-only phones](setup.md#ecc-only-phones) are allowed: else `pair` prints none.
 
 ### Names used in pairing
 
@@ -357,8 +355,8 @@ ML-KEM key pair, `D(…)` is the base64url SHA-384 of the values (as sent) joine
 
 Reading the request needs Sealish's pairing key and its ML-KEM key; reading the response also needs the two
 one-time keys. The mode is part of both AADs and of the salt, so a box of one mode does not open in the other.
-Removing the `pq` part or changing the box makes the request unreadable (400 `bad_pairing`), and the app opens
-only an answer made for the capability list it sent.
+Removing the `pq` part or changing the box makes the request unreadable, and the app opens only an answer made
+for the capability list it sent.
 
 ```mermaid
 sequenceDiagram
@@ -374,20 +372,21 @@ sequenceDiagram
     Note over A: SHA-384(kem ‖ dsa) must equal the fingerprint, else stop
     Note over A: caps = [ml-kem-1024, ml-dsa-87]<br/>create P-256 agreement and signing keys, ML-KEM and ML-DSA device keys<br/>one-time pairs e (P-256) and m (ML-KEM)<br/>es = ECDH(e, k), (ps, ct) = encapsulate(kem)
     A->>I: POST /v1/pair {epk: e public, pq: {ct, epk: m public},<br/>box(code, name, agree_key, sign_key, kem_key, dsa_key, caps)}
-    Note over I: es = ECDH(pairing private key, epk), ps = decapsulate(ct)<br/>open the box, check caps, redeem the code, new device_id, store the four public keys<br/>one-time pair s, ee = ECDH(s, epk), (pe, ct2) = encapsulate(m public)
-    I->>A: {epk: s public, pq: {ct: ct2}, box(device_id, current, epk, pq, keys)}<br/>KEKs locked to both agreement keys
-    Note over A: ee = ECDH(e, s public), pe = decapsulate(ct2), open the box<br/>unlock the KEKs, discard e and m
+    Note over I: es = ECDH(pairing private key, epk), ps = decapsulate(ct)<br/>open the box, check caps, (pe, ct2) = encapsulate(m public)<br/>redeem the code, new device_id, store the four public keys<br/>one-time pair s, ee = ECDH(s, epk)
+    I->>A: {epk: s public, pq: {ct: ct2}, box(device_id, current, epk, pq, keys)}<br/>KEKs locked to both agreement keys and to a key from d
+    Note over A: ee = ECDH(e, s public), pe = decapsulate(ct2), open the box, discard e and m
     Note over A,I: both keep the device secret d = HKDF384(es‖ee‖ps‖pe‖p, "device-secret")<br/>request key r = HKDF384(d‖p‖device_id, "request-key")
+    Note over A: unlock the KEKs with d
 ```
 
-Refusals of `POST /v1/pair` that concern the mode (the code is not used up):
+Refusals of `POST /v1/pair` that concern the mode. The first three do not use up the code:
 
 | Answer | When |
 |---|---|
 | 403 `pq_expected` | A P-256 request whose box lists both capabilities, on a Sealish that has the algorithms |
 | 403 `pq_unavailable` | A post-quantum request to a Sealish whose Python lacks the algorithms |
 | 403 `pq_required` | A P-256 request while [ECC-only phones](setup.md#ecc-only-phones) are refused (the default). The message is a sentence for the user |
-| 400 `bad_pairing` | A post-quantum request that does not list both capabilities, or any request changed on the path |
+| 400 `bad_pairing`; with a passphrase 403 `bad_passphrase`, counted like a wrong code | A request that cannot be read: one changed on the path, or a post-quantum request that does not list both capabilities |
 
 ### Passphrase
 
@@ -417,8 +416,8 @@ The passphrase is optional. It protects three things:
 - Sealish records a nonce only after the token was right.
 - The token key `HKDF(p, "api-token")` is made with HKDF-SHA256 and salt `ssmp/v1` in both modes.
 - The token proves the request only. The answers to these three requests carry no signature and no MAC: the
-  keys of `pq-keys` are checked against the fingerprint, the answer of `pair` opens only with the secrets of that
-  pairing, and nothing proves what `health` says before pairing.
+  keys of `pq-keys` are checked against the fingerprint, and the answer of `pair` opens only with the secrets of
+  that pairing.
 - Without a passphrase these three requests need no token, and anyone who reaches the port can send them.
 
 It encrypts nothing that is stored: KEKs, DEKs, messages and files do not depend on it. A paired app keeps
@@ -484,15 +483,10 @@ sequenceDiagram
   passphrase without Sealish.
 - A revoked device that is behind gets 401 `unauthorized` without a salt.
 - Wrong MACs are limited for each device: after 10 in a minute, further wrong ones get 429 `rate_limited`. The
-  right MAC is never limited. So a device that is behind tests at most 10 guesses a minute through Sealish.
+  right MAC is never limited.
 - A passphrase change changes no KEK and nothing that is stored.
-- A passphrase change keeps a device out only while the new passphrase is not typed on it: every device that
-  is not revoked is given the new salt, and tests 10 guesses a minute. A lost phone is
-  [revoked](revoke-rotate-relock.md#2-which-one-when) before the passphrase is changed.
-- The sealed salt is bound to the device, not to a request or a time: the same box is a valid `salt` for every
-  request of that device.
-- The app replaces its request key when the passphrase is typed, before an answer proves the new one. A device
-  that is up to date and holds a wrong request key gets `bad_mac`, without a salt, and pairs again.
+- A lost phone is [revoked](revoke-rotate-relock.md#2-which-one-when) before the passphrase is changed: every
+  device that is not revoked is given the new salt.
 
 ## 5. Key delivery
 
@@ -503,8 +497,8 @@ This happens in the pairing response and in `GET /v1/keys` ([key rotation](#7-ke
 
 In P-256 mode `wrap` is made from the agreement key alone: the passphrase key, the device secret and the request
 key are not in it. In [post-quantum mode](#key-delivery-in-post-quantum-mode) a key from the device secret is in
-it. The answer that carries a delivery is signed and has the MAC, as every answer. A delivery inside a pairing
-answer is also inside that answer's box, whose key has `p` in it.
+it. The answer of `GET /v1/keys` is signed and has the MAC. A delivery inside a pairing answer is inside that
+answer's box, whose key has `p` in it.
 
 ### One key set
 
@@ -537,7 +531,7 @@ sequenceDiagram
     participant A as App
     participant I as Sealish
     A->>I: GET /v1/keys (signed, with the MAC)
-    Note over I: one-time key x, (ML-KEM secret, ct) = encapsulate(device ML-KEM key)<br/>dk = HKDF384(d, "kek-delivery")<br/>wrap = HKDF384(ECDH(x, agreement key) ‖ ML-KEM secret ‖ dk, "kek")<br/>seal every KEK with wrap, overwrite dk
+    Note over I: one-time key x, (ML-KEM secret, ct) = encapsulate(device ML-KEM key)<br/>dk = HKDF384(d, "kek-delivery")<br/>wrap = HKDF384(ECDH(x, agreement key) ‖ ML-KEM secret ‖ dk, "kek")<br/>overwrite dk, seal every KEK with wrap
     I->>A: {current, epk: x public, pq: {ct}, keys: [{id, key}]}
     Note over A: the same wrap from its two agreement keys and its d<br/>unlock the KEKs
 ```
@@ -547,9 +541,8 @@ sequenceDiagram
   passphrase and its salt to compute it ([passphrase](#passphrase)).
 - A delivery opens only for the device it was made for: another device has another device secret, also with
   the same agreement keys.
-- A delivery inside a pairing answer uses the device secret of that same pairing. Both sides make the device
-  secret from the secrets of the pairing first, and the app opens the delivery after it.
-- `GET /v1/keys` uses the device secret that Sealish stored at pairing.
+- The device secret is the one of the pairing: in a pairing answer the one both sides just made, in
+  `GET /v1/keys` the one Sealish stored.
 
 ## 6. Signed requests and responses
 
@@ -574,9 +567,8 @@ The request and response strings above are those of [P-256 mode](#the-two-modes)
 
 `health` (without the device headers), `pq-keys` and `pair` are not signed.
 
-- `X-SSMP-Protocol` ([protocol version](api.md#1-basics)) is not part of the signed string.
-- Sealish keeps a used nonce for 10 minutes, twice the time it accepts a request in. It keeps them in its
-  database (`deployment.db`), so a request is not accepted a second time after a restart.
+Sealish keeps a used nonce for at least 10 minutes, twice the time it accepts a request in. It keeps them in its
+database (`deployment.db`), so a request is not accepted a second time after a restart.
 
 ### The request MAC
 
@@ -617,12 +609,12 @@ refusal with a nonce of their choice and hand it to a phone as the response to t
 | 401 `replayed` | the nonce was seen before | yes |
 | 401 `bad_time` | clock more than 5 minutes off; the response adds `server_time` | yes |
 | 426 `app_outdated`, `server_outdated`, `bad_protocol` | protocol not served, request signature valid | yes |
-| 401 `unauthorized` | signature headers missing, or unknown device | no |
+| 401 `unauthorized` | signature headers missing, an unknown device, a device without a device secret, or a revoked device with a wrong MAC | no |
 | 401 `bad_signature`, `pq_signature_required` | the signature does not match, or one is missing | no |
 | 401 `mac_required`, `bad_mac` | the [MAC](#the-request-mac) is missing, or does not match | no |
 | 401 `passphrase_changed` | the MAC does not match and the device is behind [a passphrase change](#a-passphrase-change); the response adds `salt` | no |
 | 429 `rate_limited` | more than 10 wrong MACs of the device in a minute | no |
-| 413 `too_big` | refused before the body is read, so before the signature check | no |
+| 413 `too_big` | the body is over the limit: refused before the signature check | no |
 | 426 | protocol not served, request signature not valid | no |
 
 The order of the checks in Sealish. A refusal before the step marked "valid" is not signed; one after it is
@@ -688,7 +680,7 @@ sequenceDiagram
     participant I as Sealish
     Note over A: time, new nonce<br/>signature by the signing key, MAC with r
     A->>I: request + X-SSMP-Device, -Time, -Nonce, -Signature, -Mac
-    Note over I: check the MAC with r, the signature with the stored public key<br/>time ±5 min, nonce not seen, device not revoked
+    Note over I: check the MAC with r, the signature with the stored public key<br/>device not revoked, time ±5 min, nonce not seen
     I->>A: response + X-SSMP-Signature (pairing key) + X-SSMP-Mac (r)
     Note over A: check the response with k and r
 ```
@@ -702,7 +694,7 @@ A device paired in [post-quantum mode](#the-two-modes) signs twice, and so does 
 | Request string | `ssmp/v1\|req\|<METHOD>\|<path?query>\|<time>\|<nonce>\|<body hash>` | `ssmp/v2\|req\|…` with the same fields |
 | Response string | `ssmp/v1\|resp\|<request nonce>\|<HTTP status>\|<body hash>` | `ssmp/v2\|resp\|…` with the same fields |
 | Body hash | base64url SHA-256 | base64url SHA-384 |
-| `X-SSMP-Signature` | ECDSA P-256 | ECDSA P-256, over the `ssmp/v2` string |
+| `X-SSMP-Signature` | ECDSA P-256 with SHA-256 | ECDSA P-256 with SHA-256, over the `ssmp/v2` string |
 | `X-SSMP-Signature-PQ` | absent | ML-DSA-87 (no context string), base64url, over the same string |
 | `X-SSMP-Mac` | HMAC-SHA256 with `r`, over the `ssmp/v1` string | HMAC-SHA384 with `r`, over the `ssmp/v2` string |
 
@@ -719,7 +711,7 @@ sequenceDiagram
     participant I as Sealish
     Note over A: time, new nonce, ssmp/v2 string with a SHA-384 body hash<br/>two signatures: ECDSA and ML-DSA-87, and the MAC with r
     A->>I: request + X-SSMP-Device, -Time, -Nonce, -Signature, -Signature-PQ, -Mac
-    Note over I: check the MAC and both signatures<br/>time ±5 min, nonce not seen, device not revoked
+    Note over I: check the MAC and both signatures<br/>device not revoked, time ±5 min, nonce not seen
     I->>A: response + X-SSMP-Signature (pairing key) + X-SSMP-Signature-PQ (ML-DSA key) + X-SSMP-Mac (r)
     Note over A: check all three
 ```

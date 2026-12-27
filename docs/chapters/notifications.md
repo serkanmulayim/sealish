@@ -97,7 +97,7 @@ Why ntfy, and what it sees: [optional dependencies](optional-dependencies.md#3-n
    If Tailscale prints a web address, open it and turn on HTTPS certificates; the command then finishes by itself.
    Turning on HTTPS
    certificates makes the machine's Tailscale name public in certificate logs (rename the machine first if its name
-   should not be public); it stays reachable only inside your tailnet.
+   should not be public, then run `hermes sealish ntfy on` again); it stays reachable only inside your tailnet.
 4. `hermes gateway restart`, then `hermes sealish ntfy test`.
 
 `hermes sealish ntfy` shows the state; `ntfy off` turns the notifications off (then restart the gateway).

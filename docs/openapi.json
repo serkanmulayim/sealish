@@ -1565,16 +1565,6 @@
               }
             }
           },
-          "410": {
-            "description": "Error (see the API errors)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
           "426": {
             "description": "Error (see the API errors)",
             "content": {
@@ -2442,7 +2432,7 @@
                 },
                 "key": {
                   "type": "string",
-                  "description": "KEK sealed with HKDF(ECDH(x, agreement key), \"kek\"); for a post-quantum device with HKDF-SHA384(ECDH secret + ML-KEM secret, \"kek\")"
+                  "description": "KEK sealed with HKDF(ECDH(x, agreement key), \"kek\"); for a post-quantum device with HKDF-SHA384(ECDH secret + ML-KEM secret + delivery key, \"kek\"), the delivery key being HKDF-SHA384(device secret, \"kek-delivery\")"
                 }
               },
               "required": [
