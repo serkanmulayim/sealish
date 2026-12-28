@@ -1,11 +1,10 @@
-# Sealish's tests against the newest hermes-agent (main), weekly and on every push: warns early about Hermes changes.
+# Sealish's tests against the newest hermes-agent (main), on demand: shows whether a Hermes change affects Sealish.
+# Not on a push or by the clock: every run uses the account's minutes for GitHub Actions.
 # Informational: the README badge follows tests.yml (the pinned Hermes) only.
 name: Tests on latest Hermes
 
 on:
-  push:
-  schedule:
-    - cron: "17 6 * * 1"  # Mondays, 06:17 UTC
+  # On demand: Actions, "Tests on latest Hermes", "Run workflow"; or `gh workflow run "Tests on latest Hermes"`.
   workflow_dispatch:
 
 permissions:
