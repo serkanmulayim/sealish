@@ -26,7 +26,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from . import crypto
 from .notifications.notifier import Notifier
 from .openapi import ROUTES
-from .store import Store, clean_device_type, clean_name, ecc_only_allowed, load_passphrase
+from .store import Store, TITLE_LEN, clean_device_type, clean_name, ecc_only_allowed, load_passphrase
 
 logger = logging.getLogger(__name__)
 
@@ -223,7 +223,7 @@ class ProfileApi:
         return web.json_response({"removed": self.profile})
 
     async def rename_conversation(self, request: web.Request) -> web.Response:
-        """Rename a conversation: {title: envelope} (1-60 characters after trimming)."""
+        """Rename a conversation: {title: envelope} (1-60 characters after trimming; else 400 bad_title)."""
         body = await _json(request)
         conversation_id = request.match_info["item_id"]
         if self.store.old_key(body.get("title")):
@@ -232,8 +232,10 @@ class ProfileApi:
             title = self.store.open_title(conversation_id, body.get("title"))
         except crypto.CryptoError:
             return _error(400, "bad_enc", "title is not a valid envelope for this conversation.")
-        if not title.strip():
-            return _error(400, "bad_title", "title must be 1-60 characters.")
+        # Counted as it would be saved (spaces joined). A longer title is refused, not cut: the app would show
+        # a title that differs from the saved one.
+        if not 1 <= len(" ".join(title.split())) <= TITLE_LEN:
+            return _error(400, "bad_title", f"title must be 1-{TITLE_LEN} characters.")
         row = self.store.rename_conversation(conversation_id, title)
         if row is None:
             return _error(404, "not_found", "No such conversation.")

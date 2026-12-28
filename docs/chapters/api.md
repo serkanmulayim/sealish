@@ -57,7 +57,7 @@ what post-quantum mode adds is listed under it.
 | `GET /v1/p/{p}/commands` | yes | – | `{commands:[{name, description, args}]}` |
 | `GET /v1/p/{p}/conversations` | yes | `?before=<id>&limit=<1-200>` | `{conversations, more}`: by last activity, newest first |
 | `GET /v1/p/{p}/conversations/{id}/messages` | yes | `?before=<message id>&limit=<1-200>` | `{messages, more}`: newest first |
-| `PATCH /v1/p/{p}/conversations/{id}` | yes | `{title:<envelope>}` | `{conversation}` |
+| `PATCH /v1/p/{p}/conversations/{id}` | yes | `{title:<envelope>}` (1-60 characters) | `{conversation}`; `400 bad_title` for an empty or longer title |
 | `DELETE /v1/p/{p}/conversations/{id}` | yes | – | `{agent_session: deleted\|pending}`; also deletes Hermes's sessions of that chat |
 | `POST /v1/p/{p}/messages` | yes | `{id, conversation_id, type: text\|file, enc:<envelope>}` | `{message}` |
 | `GET /v1/p/{p}/sync` | yes | `?cursor=<n>&wait=<0-600>` | `{events, cursor, more, typing, boot, kek}` |

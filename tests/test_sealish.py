@@ -1668,6 +1668,12 @@ def test_renaming_a_conversation(env, monkeypatch, capsys):
                 last = [e["data"] for e in events if e["kind"] == "conversation" and e["data"]["id"] == conv][-1]
                 assert last["title"] == "Home"
                 assert (await app.rename("default", conv, " ")).status_code == 400
+                # 60 characters are taken (spaces around and doubled ones are not counted); 61 are refused.
+                assert (await app.rename("default", conv, "  " + "a  b " + "x" * 56 + " ")).status_code == 200
+                long = await app.rename("default", conv, "x" * 61)
+                assert long.status_code == 400 and long.json()["error"]["code"] == "bad_title"
+                assert {c["id"]: c["title"] for c in await app.conversations("default")}[conv] == "a b " + "x" * 56
+                assert (await app.rename("default", conv, "Home")).status_code == 200
                 assert (await app.rename("default", uuid.uuid4().hex, "x")).status_code == 404
                 # A title sealed for another conversation does not fit this one.
                 other = uuid.uuid4().hex
