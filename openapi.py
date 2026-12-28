@@ -208,8 +208,8 @@ _PARAMS: dict[str, Any] = {
             "description": "HMAC (base64url) of the same request string under the device's request key "
                            "(from the device secret of pairing, the current passphrase key and the device id): HMAC-SHA256 over the ssmp/v1 string, or HMAC-SHA384 over the ssmp/v2 string "
                            "for a post-quantum device. Missing: 401 mac_required; wrong: 401 bad_mac, or 401 passphrase_changed "
-                           "with the new salt when the device is behind a passphrase change; more than 10 wrong "
-                           "ones of a device in a minute: 429 rate_limited"},
+                           "with the new salt when the device is behind a passphrase change; after 10 wrong "
+                           "ones of a device in a minute, every request of it: 429 rate_limited"},
     "Token": {"name": "X-SSMP-Token", "in": "header", "required": False, "schema": _STR,
               "description": "Only when Sealish has a pairing passphrase: base64url of HMAC-SHA384(HKDF(passphrase "
                              "key, \"api-token\"), ssmp/v2|open|METHOD|path?query|time|nonce|body hash), with the "

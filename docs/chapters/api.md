@@ -199,8 +199,8 @@ Errors: HTTP status plus `{"error": {"code", "message"}}`; `unauthorized` for a 
 | Message text | 100,000 characters |
 | Long-poll wait | 600 s |
 | Pairing attempts | 10 per minute per server; a code dies after 5 wrong guesses |
-| Wrong passphrase tokens | 10 per minute per server; more get 429 (the right token is never limited) |
-| Wrong MACs | 10 per minute per device; more get 429 (the right MAC is never limited) |
+| Wrong passphrase tokens | 10 per minute per server; then every token gets 429, the right one too |
+| Wrong MACs | 10 per minute per device, counted with valid signatures; then every request of the device gets 429 |
 | Pairing code | 8 characters from 30 (≈ 39 bits), 5 minutes, single use; a new code ends the earlier ones |
 | Signed request time | within 5 minutes of Sealish's clock |
 

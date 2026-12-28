@@ -69,11 +69,13 @@ MAX_WAIT_S = 600  # longest sync long-poll (apps in the background wait minutes,
 CURSOR_MAX = 2 ** 62  # largest sync cursor taken: the database refuses a number above 2^63
 TYPING_TTL_S = 8.0  # a typing signal is shown this long unless renewed
 PAIR_LIMIT = (10, 60.0)  # at most 10 pairing attempts per 60 s, from anywhere
-# At most 10 wrong passphrase tokens per 60 s, from anywhere; more are answered 429 without being compared. Each
-# wrong token is one guess of the passphrase; the right token is never counted or limited.
+# At most 10 wrong passphrase tokens per 60 s, from anywhere. Each wrong token is one guess of the passphrase. While
+# 10 are counted, every token is answered 429 without being compared, the right one too: an answer that told
+# right from wrong would let the guessing go on at any rate.
 TOKEN_LIMIT = (10, 60.0)
-# At most 10 wrong MACs of one device per 60 s. A device that is behind a passphrase change holds the salt, so each
-# wrong MAC of it can be one guess of the passphrase; the right MAC is never counted or limited.
+# At most 10 wrong MACs of one device per 60 s, counted only when the device's signatures are valid. A device that
+# is behind a passphrase change holds the salt, so each wrong MAC of it can be one guess of the passphrase. While
+# 10 are counted, every call of that device is answered 429 without being compared, the right MAC too.
 MAC_LIMIT = (10, 60.0)
 # Client-chosen message, conversation and file ids. Checked with fullmatch: "$" with match() would also accept
 # an id that ends in a line break.
@@ -521,6 +523,9 @@ class Hub:
         required = _error(403, "passphrase_required", "This Sealish asks for its pairing passphrase.")
         if not token:
             return required  # not a guess: not counted
+        # Before the token is compared: while the limit is reached the answer must not tell right from wrong.
+        if self._limit_reached(self._wrong_tokens, TOKEN_LIMIT):
+            return _error(429, "rate_limited", "Too many wrong passphrases; wait a minute.")
         # The token covers the body, so it is read here (at most a JSON call's size) and kept for the handler.
         too_big = _error(413, "too_big", "The request is too big.")
         if request.content_length is not None and request.content_length > MAX_BODY_BYTES:
@@ -538,8 +543,7 @@ class Hub:
                                                  body).encode()))
         if not right:
             # Before any pairing attempt is counted: a caller without the passphrase cannot use those up.
-            if self._too_many_wrong_tokens():
-                return _error(429, "rate_limited", "Too many wrong passphrases; wait a minute.")
+            self._wrong_tokens.append(time.monotonic())
             return required
         now = time.time()
         if abs(now - int(timestamp)) > crypto.REQUEST_WINDOW_S:
@@ -555,18 +559,6 @@ class Hub:
         salt, sealed for that device, so that it can ask for the new passphrase (an empty salt: there is none).
         A device that is up to date never gets the salt: with the device secret and the request key, which a
         stolen phone holds, the salt would allow testing guesses of the passphrase without Sealish."""
-        # Only wrong MACs are counted, so the right one always passes. The limit keeps a device that holds the
-        # salt from testing guesses of the passphrase through Sealish. Devices without a recent wrong MAC are
-        # dropped, so the table holds only the ones being tried (and only paired devices get here).
-        now = time.monotonic()
-        for device_id in [d for d, times in self._wrong_macs.items() if now - times[-1] > MAC_LIMIT[1]]:
-            del self._wrong_macs[device_id]
-        times = self._wrong_macs.setdefault(device["id"], deque())
-        while times and now - times[0] > MAC_LIMIT[1]:
-            times.popleft()
-        if len(times) >= MAC_LIMIT[0]:
-            return _error(429, "rate_limited", "Too many wrong MACs from this device; wait a minute.")
-        times.append(now)
         if device["proved"] == mark:
             return _error(401, "bad_mac", "The request's MAC does not match.")
         if device["revoked"]:  # a revoked device learns nothing about a later passphrase
@@ -575,16 +567,31 @@ class Hub:
         return web.json_response({"error": {"code": "passphrase_changed", "message": "The pairing passphrase was "
                                             "changed; enter the new one."}, "salt": crypto.b64e(sealed)}, status=401)
 
-    def _too_many_wrong_tokens(self) -> bool:
-        """Count one wrong passphrase token; True when more than ``TOKEN_LIMIT`` came within its time. A request
-        without a token is not a guess and is not counted."""
+    @staticmethod
+    def _limit_reached(times: deque[float], limit: tuple[int, float]) -> bool:
+        """True while ``limit[0]`` wrong values are counted in ``times`` within ``limit[1]`` seconds; older ones
+        are dropped first. Nothing is counted here: a call that is refused for the limit does not prolong it."""
         now = time.monotonic()
-        while self._wrong_tokens and now - self._wrong_tokens[0] > TOKEN_LIMIT[1]:
-            self._wrong_tokens.popleft()
-        if len(self._wrong_tokens) >= TOKEN_LIMIT[0]:
-            return True
-        self._wrong_tokens.append(now)
-        return False
+        while times and now - times[0] > limit[1]:
+            times.popleft()
+        return len(times) >= limit[0]
+
+    def _mac_limit_reached(self, device_id: str) -> bool:
+        """True while this device's wrong MACs are at ``MAC_LIMIT``. Devices without a recent wrong MAC are
+        dropped, so the table holds only the ones being tried."""
+        now = time.monotonic()
+        for other in [d for d, times in self._wrong_macs.items() if not times or now - times[-1] > MAC_LIMIT[1]]:
+            del self._wrong_macs[other]
+        times = self._wrong_macs.get(device_id)
+        return times is not None and self._limit_reached(times, MAC_LIMIT)
+
+    @staticmethod
+    def _signed(device: dict[str, Any], text: str, signature: str, pq_signature: str) -> bool:
+        """True when the device's signatures of the request string are valid (both, for a post-quantum device)."""
+        if not crypto.ecdsa_ok(device["sign_public"], text, signature):
+            return False
+        # No downgrade: a post-quantum device is accepted only with both signatures over the ssmp/v2 string.
+        return not device["pq"] or crypto.mldsa_ok(device["dsa_public"], text, pq_signature)
 
     async def _check(self, request: web.Request, nonce: str, problem: Optional[tuple[str, str]] = None
                      ) -> tuple[Optional[dict[str, Any]], Optional[web.Response], bool]:
@@ -624,23 +631,26 @@ class Hub:
             return device, outdated or _error(401, "unauthorized", "Unknown device; pair it again."), False
         # The request key is made for each call from the device secret, the current passphrase key (empty without
         # a passphrase) and the device's id, so a passphrase change replaces it at once and is one write.
+        # Before the MAC is compared: while the limit is reached the answer must not tell right from wrong.
+        if self._mac_limit_reached(device["id"]):
+            return device, outdated or _error(429, "rate_limited", "Too many wrong MACs from this device; wait a "
+                                              "minute."), False
         salt, psk = load_passphrase() or (b"", b"")
         mark = crypto.passphrase_mark(salt)
         device["request_key"] = crypto.request_key(device["device_secret"], psk, device["id"], device["pq"])
         text = (crypto.pq_request_string if device["pq"] else crypto.request_string)(
             request.method, request.raw_path, timestamp, nonce, body)
         # The MAC first: it costs the least, and it is the check that no broken public-key algorithm passes.
+        pq_signature = h.get(PQ_SIGNATURE_HEADER, "")
         if not crypto.mac_ok(device["request_key"], text, mac, device["pq"]):
-            refusal = self._wrong_mac(device, salt, mark)
-            return device, outdated or refusal, False
-        if device["pq"]:
-            # No downgrade: a post-quantum device is accepted only with both signatures over the ssmp/v2 string.
-            pq_signature = h.get(PQ_SIGNATURE_HEADER, "")
-            if not (crypto.ecdsa_ok(device["sign_public"], text, signature)
-                    and crypto.mldsa_ok(device["dsa_public"], text, pq_signature)):
-                return device, outdated or _error(401, "bad_signature", "The request signatures do not match."), False
-        elif not crypto.ecdsa_ok(device["sign_public"], text, signature):
-            return device, outdated or _error(401, "bad_signature", "The request signature does not match."), False
+            # Counted only with valid signatures: a guess of the passphrase needs the device's keys, and someone
+            # who knows only the device's id cannot reach the limit and keep the device out.
+            if self._signed(device, text, signature, pq_signature):
+                self._wrong_macs.setdefault(device["id"], deque()).append(time.monotonic())
+            return device, outdated or self._wrong_mac(device, salt, mark), False
+        if not self._signed(device, text, signature, pq_signature):
+            return device, outdated or _error(401, "bad_signature", "The request signatures do not match."
+                                              if device["pq"] else "The request signature does not match."), False
         # From here on the caller holds this device's keys: every refusal below is signed and carries the MAC.
         # The call also proved the current passphrase: the device is up to date.
         if device["proved"] != mark:

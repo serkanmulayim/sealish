@@ -411,8 +411,9 @@ The passphrase is optional. It protects three things:
   or a TLS-terminating proxy) cannot use it again: the same headers get 401 `replayed`, and on another request,
   body, time or nonce the token is wrong.
 - A right token with a time more than 5 minutes off gets 401 `bad_time` with `server_time`.
-- A wrong token gets 403 `passphrase_required`. Wrong tokens are limited: after 10 in a minute, from anywhere,
-  further wrong ones get 429 `rate_limited`. The right token and a request without a token are not limited.
+- A wrong token gets 403 `passphrase_required`. After 10 wrong tokens in a minute, from anywhere, every token
+  gets 429 `rate_limited` without being compared, the right one too, until one of the 10 is a minute old. A
+  request without a token is not counted.
 - Sealish records a nonce only after the token was right.
 - The token key `HKDF(p, "api-token")` is made with HKDF-SHA256 and salt `ssmp/v1` in both modes.
 - The token proves the request only. The answers to these three requests carry no signature and no MAC: the
@@ -482,8 +483,9 @@ sequenceDiagram
   device secret and a request key, which a stolen phone holds, the salt would allow testing guesses of the
   passphrase without Sealish.
 - A revoked device that is behind gets 401 `unauthorized` without a salt.
-- Wrong MACs are limited for each device: after 10 in a minute, further wrong ones get 429 `rate_limited`. The
-  right MAC is never limited.
+- Wrong MACs are limited for each device: after 10 in a minute, every request of that device gets 429
+  `rate_limited` without being compared, the right MAC too, until one of the 10 is a minute old. A wrong MAC is
+  counted only when the device's signatures are valid, so the limit is reached only with the device's keys.
 - A passphrase change changes no KEK and nothing that is stored.
 - A lost phone is [revoked](revoke-rotate-relock.md#2-which-one-when) before the passphrase is changed: every
   device that is not revoked is given the new salt.
@@ -613,7 +615,7 @@ refusal with a nonce of their choice and hand it to a phone as the response to t
 | 401 `bad_signature`, `pq_signature_required` | the signature does not match, or one is missing | no |
 | 401 `mac_required`, `bad_mac` | the [MAC](#the-request-mac) is missing, or does not match | no |
 | 401 `passphrase_changed` | the MAC does not match and the device is behind [a passphrase change](#a-passphrase-change); the response adds `salt` | no |
-| 429 `rate_limited` | more than 10 wrong MACs of the device in a minute | no |
+| 429 `rate_limited` | 10 wrong MACs of the device, with valid signatures, came within the minute | no |
 | 413 `too_big` | the body is over the limit: refused before the signature check | no |
 | 426 | protocol not served, request signature not valid | no |
 
@@ -629,10 +631,12 @@ flowchart TD
     P -->|no| T4
     P -->|yes| T{Token sent?}
     T -->|no| T1[403 passphrase_required]
-    T -->|yes| S{Body within the size limit?}
+    T -->|yes| Q{10 wrong tokens<br/>this minute?}
+    Q -->|yes| Q1[429 rate_limited]
+    Q -->|no| S{Body within the size limit?}
     S -->|no| S1[413 too_big]
     S -->|yes| R{Token right?}
-    R -->|no| R1[403 passphrase_required<br/>429 after 10 wrong in a minute]
+    R -->|no| R1[403 passphrase_required<br/>counted]
     R -->|yes| T2{Time within 5 min,<br/>nonce new?}
     T2 -->|no| T3[401 bad_time, replayed]
     T2 -->|yes| T4[The request runs;<br/>the answer is not signed]
@@ -642,10 +646,10 @@ flowchart TD
     B -->|no| B1[413 too_big]
     B -->|yes| M{ML-DSA signature and MAC sent,<br/>device secret kept?}
     M -->|no| M1[401 pq_signature_required,<br/>mac_required, unauthorized]
-    M -->|yes| E{MAC right?}
-    E -->|no| F{10 wrong MACs<br/>this minute?}
+    M -->|yes| F{10 wrong MACs<br/>this minute?}
     F -->|yes| F1[429 rate_limited]
-    F -->|no| G{Device up to date<br/>with the passphrase?}
+    F -->|no| E{MAC right?}
+    E -->|no: counted when the<br/>signatures are right| G{Device up to date<br/>with the passphrase?}
     G -->|yes| G1[401 bad_mac]
     G -->|no, revoked| G2[401 unauthorized]
     G -->|no| G3[401 passphrase_changed<br/>with the sealed salt]

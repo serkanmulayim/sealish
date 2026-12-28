@@ -255,8 +255,8 @@ def test_secret_files_are_private_from_the_start(env, monkeypatch, capsys):
 
 
 def test_wrong_passphrase_tokens_are_limited(env, monkeypatch, capsys):
-    """With a passphrase set, at most 10 wrong tokens a minute are answered "wrong"; more get 429. The right token
-    and a request without a token are never limited."""
+    """With a passphrase set, at most 10 wrong tokens a minute are answered "wrong"; then every token gets 429, the
+    right one too, so no answer tells a right guess. A request without a token is never limited."""
     registry, manager, tmp_path = env
     adapter = _adapter(registry, monkeypatch, [])
     package = type(adapter).__module__.rsplit(".", 1)[0]
@@ -280,11 +280,21 @@ def test_wrong_passphrase_tokens_are_limited(env, monkeypatch, capsys):
                 assert limited.status_code == 429 and limited.json()["error"]["code"] == "rate_limited"
                 pair = await http.post("/v1/pair", json={}, headers=wrong())
                 assert pair.status_code == 429
-                # No token at all is not a guess: answered as before. The right token passes.
+                # No token at all is not a guess: answered as before.
                 none = await http.get("/v1/health")
                 assert none.status_code == 403 and none.json()["error"]["code"] == "passphrase_required"
+                # The right token is refused like a wrong one while the limit is reached, on each of the routes.
                 right = crypto.token_headers(psk, "GET", "/v1/health", b"")
+                refused = await http.get("/v1/health", headers=right)
+                assert refused.status_code == 429 and refused.json() == limited.json()
+                keys = crypto.token_headers(psk, "GET", "/v1/pq-keys", b"")
+                assert (await http.get("/v1/pq-keys", headers={**keys, "X-SSMP-Protocol": "1"})).status_code == 429
+                # A refused request is not counted: the limit ends a minute after the tenth wrong token.
+                assert len(adapter._hub._wrong_tokens) == 10
+                adapter._hub._wrong_tokens[0] -= 61
                 assert (await http.get("/v1/health", headers=right)).status_code == 200
+                assert (await http.get("/v1/health", headers=wrong())).status_code == 403
+                assert (await http.get("/v1/health", headers=wrong())).status_code == 429
                 # After the minute the count starts again.
                 adapter._hub._wrong_tokens.clear()
                 assert (await http.get("/v1/health", headers=wrong())).status_code == 403
@@ -633,7 +643,10 @@ def test_pairing_passphrase(env, monkeypatch, capsys):
                     # A wrong passphrase gives a wrong token: 403, and 429 after ten of them in a minute.
                     assert (await app.pair(text, passphrase="wrong passphrase")).status_code == (403 if i < 9 else 429)
                 assert (await raw.post("/v1/pair", json={"epk": "AAAA", "box": "AAAA"}, headers=P)).status_code == 403
-                # With the right passphrase (its token and its key) pairing works.
+                # While the limit of wrong tokens is reached the right passphrase is refused too; a minute later
+                # (its token and its key) pairing works.
+                assert (await app.pair(text, passphrase=secret)).status_code == 429
+                adapter._hub._wrong_tokens.clear()
                 ok = await app.pair(text, passphrase=secret)
                 assert ok.status_code == 200 and (await http.get("/v1/profiles")).status_code == 200
                 # A paired app checks health signed, with no token; the answer is signed too.
@@ -797,8 +810,9 @@ def test_a_passphrase_change_replaces_every_request_key(env, monkeypatch, capsys
 
 
 def test_wrong_macs_of_a_device_are_limited(env, monkeypatch, capsys):
-    """At most 10 wrong MACs of one device a minute are answered; more get 429, so a device that holds the salt
-    cannot test guesses of the passphrase through Sealish. The right MAC and other devices are never limited."""
+    """At most 10 wrong MACs of one device a minute are answered; then every call of it gets 429, the right MAC too,
+    so a device that holds the salt cannot test guesses of the passphrase through Sealish. A wrong MAC without
+    the device's signatures is not counted, and other devices are never limited."""
     registry, manager, _ = env
     adapter = _adapter(registry, monkeypatch, [])
     crypto = _crypto(adapter)
@@ -833,21 +847,41 @@ def test_wrong_macs_of_a_device_are_limited(env, monkeypatch, capsys):
                     app.new_passphrase(r, f"guess number {guess}")
                     assert await codes(app, 1) == [(401, "passphrase_changed", True)]
                 assert await codes(app, 5) == [(429, "rate_limited", False)] * 5
-                # The limit is per device, and the right MAC passes while the device is limited.
+                # The limit is per device. The right MAC is refused like a wrong one while the device is limited.
                 assert await codes(other, 1) == [(401, "passphrase_changed", True)]
                 app.new_passphrase(r, "second passphrase 2")
+                assert await codes(app, 1) == [(429, "rate_limited", False)]
+                # A refused call is not counted: the limit ends a minute after the tenth wrong MAC.
+                times = adapter._hub._wrong_macs[app.device_id]
+                assert len(times) == 10 and server.MAC_LIMIT == (10, 60.0)
+                times[0] -= 61
                 assert (await app.http.get("/v1/profiles")).status_code == 200
                 # A device that is up to date is limited the same way, and free again after a minute.
                 right, app.request_key = app.request_key, os.urandom(32)
-                assert await codes(app, 2) == [(429, "rate_limited", False)] * 2
-                assert server.MAC_LIMIT == (10, 60.0)
-                times = adapter._hub._wrong_macs[app.device_id]
+                assert await codes(app, 3) == [(401, "bad_mac", False)] + [(429, "rate_limited", False)] * 2
                 times.extend([t - 61 for t in [times.popleft() for _ in range(len(times))]])  # a minute later
                 adapter._hub._wrong_macs[other.device_id][0] -= 61
                 assert await codes(app, 12) == [(401, "bad_mac", False)] * 10 + [(429, "rate_limited", False)] * 2
                 assert list(adapter._hub._wrong_macs) == [app.device_id]  # devices without a recent one are dropped
                 app.request_key = right
+                assert await codes(app, 1) == [(429, "rate_limited", False)]
+                adapter._hub._wrong_macs[app.device_id].clear()
                 assert (await app.http.get("/v1/profiles")).status_code == 200
+                # Wrong MACs without the device's signatures are not counted: knowing a device's id is not
+                # enough to keep the device out.
+                async with _client(adapter) as raw:
+                    forged = {"X-SSMP-Device": other.device_id, "X-SSMP-Time": str(int(time.time())),
+                              "X-SSMP-Signature": "AAAA", "X-SSMP-Signature-PQ": "AAAA", "X-SSMP-Mac": "AAAA",
+                              "X-SSMP-Protocol": "1"}
+                    for i in range(15):
+                        refusal = await raw.get("/v1/profiles", headers={**forged, "X-SSMP-Nonce": f"{i:022d}"})
+                        assert refusal.status_code == 401
+                assert other.device_id not in adapter._hub._wrong_macs
+                other.verify_answers = False
+                behind = await other.http.get("/v1/profiles")
+                other.verify_answers = True
+                other.new_passphrase(behind, "second passphrase 2")
+                assert (await other.http.get("/v1/profiles")).status_code == 200
         finally:
             await adapter.disconnect()
 
